@@ -359,9 +359,9 @@ def rsi_double_top(k: K) -> pd.Series:
     high = k.h.to_numpy()
     out = np.zeros(len(r), bool)
     peaks = []
-    for i in range(1, len(r) - 1):
-        if r[i] > 70 and r[i] >= r[i - 1] and r[i] > r[i + 1]:
-            peaks.append(i)
+    for i in range(2, len(r)):  # bar i confirms a peak on bar i-1, so the rule can fire on the last bar
+        if r[i - 1] > 70 and r[i - 1] >= r[i - 2] and r[i - 1] > r[i]:
+            peaks.append(i - 1)
         live = [p for p in peaks if i - 20 <= p < i]
         if len(live) >= 2 and r[i] < 70 <= r[i - 1]:
             a, b = live[-2], live[-1]

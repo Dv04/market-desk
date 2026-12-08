@@ -48,6 +48,15 @@ CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, ts REAL, symbol TEXT,
 CREATE TABLE IF NOT EXISTS stocks (symbol TEXT PRIMARY KEY, name TEXT, qty REAL, avg_price REAL, note TEXT);
 CREATE TABLE IF NOT EXISTS feeds (name TEXT PRIMARY KEY, last_ok REAL, last_try REAL, error TEXT, count INTEGER);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS bars (symbol TEXT, tf TEXT, ts REAL, open REAL, high REAL, low REAL, close REAL,
+  volume REAL, PRIMARY KEY (symbol, tf, ts));
+CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY, ts REAL, day TEXT, symbol TEXT, strategy TEXT, cat TEXT,
+  side TEXT, tf TEXT, bar_ts REAL, price REAL, stop REAL, target REAL, provisional INTEGER, note TEXT, key TEXT UNIQUE);
+CREATE INDEX IF NOT EXISTS signals_day ON signals(day);
+CREATE TABLE IF NOT EXISTS strategy_state (id TEXT PRIMARY KEY, enabled INTEGER, starred INTEGER, updated REAL);
+CREATE TABLE IF NOT EXISTS fundamentals (symbol TEXT PRIMARY KEY, data TEXT, updated REAL);
+CREATE TABLE IF NOT EXISTS backtests (strategy TEXT PRIMARY KEY, ran REAL, trades INTEGER, win_pct REAL,
+  avg_pct REAL, pf REAL, max_dd_pct REAL, note TEXT);
 """
 
 _local = threading.local()

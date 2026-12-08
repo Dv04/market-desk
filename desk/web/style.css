@@ -28,5 +28,6 @@ button,input,select,textarea{font:inherit;color:var(--fg);background:var(--panel
 button{cursor:pointer}
 textarea{width:100%;min-height:90px}
 .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+svg.chart{width:100%;height:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px}
 .tag{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:0 7px;font-size:11px}
 @media (max-width:760px){body{display:block}nav{width:auto;height:auto;position:static;display:flex;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}nav b{width:100%}main{padding:12px}}

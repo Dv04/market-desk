@@ -7,7 +7,7 @@ import time
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import core, engine
+from . import core, engine, scanner
 
 ROOT = core.ROOT
 LOW_PRIORITY = {"hourly", "gold"}
@@ -125,6 +125,13 @@ def context(job: str) -> str:
         parts.append(_section("Unusual strength in the latest NSE price file (symbol, close, change, volume multiple, "
                               "delivery %)", [f"{g['symbol']} {g['close']} {g['change_pct']}% {g['volume_x']}x "
                                               f"{g['delivery_pct']}%" for g in engine.gem_candidates()]))
+    if job == "close":
+        found = core.rows("SELECT s.* FROM signals s WHERE s.day = ? ORDER BY s.provisional, s.ts DESC LIMIT 15",
+                          core.today())
+        names = scanner.spec()["strategies"]
+        parts.append(_section("Strategy scanner signals today (screens, not advice)", [
+            f"{s['symbol']} {s['strategy']} {names[s['strategy']]['name'] if s['strategy'] in names else ''} "
+            f"{s['side']} at {s['price']:g}" for s in found]))
     if job != "gold":
         parts.append(_section("Open predictions", [f"{p['symbol']} {p['op']} {p['level']:g} by {p['due']}" for p in
                               core.rows("SELECT * FROM predictions WHERE status='open' ORDER BY due LIMIT 20")]))

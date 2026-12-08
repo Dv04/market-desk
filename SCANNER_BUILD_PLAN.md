@@ -4,7 +4,22 @@ Spec with all 191 rules: `C:\Users\RAJ\nse-strategies\strategies.toon` (generate
 The rules are standard technical-analysis definitions. TopStockResearch's own conditions are not public.
 Desk rules still apply: never place orders; dashboard on 127.0.0.1 only; no inline `style=` (CSP `default-src 'self'`).
 
-## Done
+## Status 2026-12-09: steps 1-11 built, step 12 left for the PC
+
+Built on branch `worktree-scanner-build`: `strategies/strategies.toon` and the loader, the schema, `bars` and
+`history_backfill`/`bhav_deep` in `sources.py`, `desk/scanner.py` (scan, schedule, levels, volume table, chart data,
+backtest, fundamentals import, market-wide scan), `service.py` and `server.py` wiring, the Scanner and Volume pages, the
+SVG chart, the close-run section, the CLI, and `tests/test_scanner.py`. Full suite: 83 tests OK (26 before).
+Deviations from the text below, all deliberate:
+- `strategies.rsi_double_top` (W22) could never fire on the newest bar (its loop stopped one bar early); fixed.
+- BTST and STBT backtests enter at the signal close (the exits table says "buy 15:10-15:25 on signal day"); every other
+  rule enters at the next bar's open, as written.
+- The volume page's spike flag uses the time-of-day adjusted ratio while the session runs.
+- `desk.py` read a single argument as `serve`; `scan`, `backtest` and `backfill` needed that fixed.
+
+Still to do on the PC (needs live Yahoo and NSE data and a service restart, so it was not run): step 12.
+
+## Done (before this work)
 
 | File | State |
 |---|---|

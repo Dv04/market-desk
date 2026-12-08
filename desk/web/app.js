@@ -1,6 +1,6 @@
 'use strict';
 // All outside text is placed with textContent (never as HTML), and only http(s) links become links.
-const PAGES = [['home', 'Home'], ['news', 'News'], ['strategy', 'Strategy'], ['stocks', 'Stocks'], ['files', 'Company files'],
+const PAGES = [['home', 'Home'], ['news', 'News'], ['strategy', 'Strategy'], ['stocks', 'Stocks'], ['scanner', 'Scanner'], ['volume', 'Volume'], ['files', 'Company files'],
   ['findings', 'Findings'], ['plans', 'Trade plans'], ['live', 'Live watch'], ['predictions', 'Predictions'],
   ['lessons', 'Lessons'], ['gems', 'Gems'], ['filings', 'Results & filings'], ['data', 'Data'], ['runs', 'Runs'],
   ['changes', 'Changes']];
@@ -35,6 +35,7 @@ async function post(body) {
   const res = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Desk': '1' }, body: JSON.stringify(body) });
   const out = await res.json();
   if (!out.ok) alert(out.error || 'That did not work.');
+  else if (out.message) alert(out.message);
   else if (out.count) alert(out.count + ' holdings imported.');
   draw(true);
 }
@@ -56,6 +57,75 @@ const alertRows = (alerts) => table(['When', 'Stock', 'Alert'], alerts.map((a) =
 const usageText = (u) => 'Claude usage: 5-hour ' + (u.five_hour === undefined ? '—' : Math.round(u.five_hour * 100) + '%') + ' · 7-day ' + (u.seven_day === undefined ? '—' : Math.round(u.seven_day * 100) + '%');
 const priceCards = (quotes) => el('div', { class: 'grid' }, quotes.filter((q) => q.price !== undefined).map((q) =>
   card(muted(q.name), el('div', { class: 'num' }, num(q.price)), pct(q.change_pct), muted(when(q.asof)))));
+
+const SVG = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs, ...kids) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) node.setAttribute(k, v);
+  for (const kid of kids) node.append(kid);
+  return node;
+}
+const barTime = (t, tf) => tf === 'D' ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }).format(t * 1000) : when(t);
+
+// Candles, volume, EMA20/50, level lines and signal markers. Attributes only: the CSP forbids inline style.
+function svgChart(ch) {
+  if (!ch.bars.length) return empty(ch.status);
+  const W = 900, H = 360, PW = 840, TOP = 10, PH = 260, VT = 284, VH = 76;
+  const css = getComputedStyle(document.body);
+  const colour = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
+  const up = colour('--up', '#12703c'), down = colour('--down', '#b3261e'), accent = colour('--accent', '#2b5fd9');
+  const muted = colour('--muted', '#6c6c66'), warn = colour('--warn', '#8a5a00'), line = colour('--line', '#e2e2dd');
+  const n = ch.bars.length, step = PW / n, bw = Math.max(1, step * 0.6);
+  let lo = Math.min(...ch.bars.map((b) => b.l)), hi = Math.max(...ch.bars.map((b) => b.h));
+  const span = hi - lo || 1;
+  const levels = [[ch.hhv20, '20-bar high', up, '6 4'], [ch.llv20, '20-bar low', down, '6 4'], [ch.hhv63, '63-bar high', up, '2 3'],
+    [ch.sh1, 'swing high', warn, '1 3'], [ch.sl1, 'swing low', warn, '1 3']].filter(([v]) => v !== null && v >= lo - 0.15 * span && v <= hi + 0.15 * span);
+  for (const [v] of levels) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const y = (p) => TOP + (hi - p) / (hi - lo || 1) * (PH - TOP);
+  const x = (i) => (i + 0.5) * step;
+  const vmax = Math.max(...ch.bars.map((b) => b.v || 0)) || 1;
+  const root = svg('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img' });
+  for (let g = 0; g <= 4; g++) {
+    const p = lo + (hi - lo) * g / 4;
+    root.append(svg('line', { x1: 0, x2: PW, y1: y(p), y2: y(p), stroke: line, 'stroke-width': 1 }),
+      svg('text', { x: PW + 4, y: y(p) + 4, 'font-size': 11, fill: muted }, num(p)));
+  }
+  ch.bars.forEach((b, i) => {
+    const colourOf = b.c >= b.o ? up : down;
+    root.append(svg('line', { x1: x(i), x2: x(i), y1: y(b.h), y2: y(b.l), stroke: colourOf, 'stroke-width': 1 }),
+      svg('rect', { x: x(i) - bw / 2, y: Math.min(y(b.o), y(b.c)), width: bw, height: Math.max(1, Math.abs(y(b.o) - y(b.c))), fill: colourOf }),
+      svg('rect', { x: x(i) - bw / 2, y: VT + VH - (b.v || 0) / vmax * VH, width: bw, height: (b.v || 0) / vmax * VH, fill: colourOf, 'fill-opacity': 0.45 }));
+  });
+  for (const [vals, stroke] of [[ch.ema20, accent], [ch.ema50, muted]]) {
+    const pts = vals.map((v, i) => v === null ? null : x(i) + ',' + y(v)).filter(Boolean).join(' ');
+    if (pts) root.append(svg('polyline', { points: pts, fill: 'none', stroke, 'stroke-width': 1.5 }));
+  }
+  for (const [v, label, stroke, dash] of levels) {
+    root.append(svg('line', { x1: 0, x2: PW, y1: y(v), y2: y(v), stroke, 'stroke-width': 1, 'stroke-dasharray': dash }),
+      svg('text', { x: 3, y: y(v) - 3, 'font-size': 10, fill: stroke }, label + ' ' + num(v)));
+  }
+  for (const m of ch.signals) {
+    let i = -1;
+    ch.bars.forEach((b, j) => { if (b.t <= m.t) i = j; });
+    if (i < 0) continue;
+    const long = m.side === 'long', b = ch.bars[i];
+    const py = long ? y(b.l) + 3 : y(b.h) - 3, dy = long ? 9 : -9;
+    root.append(svg('polygon', { points: `${x(i)},${py} ${x(i) - 5},${py + dy} ${x(i) + 5},${py + dy}`, fill: long ? up : down },
+      svg('title', {}, m.id + ' ' + m.name + ' (' + m.side + ')')));
+  }
+  root.append(svg('text', { x: 0, y: VT - 4, 'font-size': 11, fill: muted }, barTime(ch.bars[0].t, ch.tf)),
+    svg('text', { x: PW, y: VT - 4, 'font-size': 11, fill: muted, 'text-anchor': 'end' }, barTime(ch.bars[n - 1].t, ch.tf)));
+  return root;
+}
+
+let scanCat = '', scanSide = '', scanState = '', stratOpen = false, volSort = 'symbol';
+const choose = (options, value, set) => el('select', { onchange: (e) => { set(e.target.value); draw(true); } },
+  options.map(([v, t]) => el('option', { value: v, selected: v === value }, t)));
+const sideTag = (s) => el('span', { class: s === 'long' ? 'up' : 'down' }, s);
+const stateTag = (s) => el('span', { class: s.provisional ? 'tag warn' : 'tag' }, s.provisional ? 'provisional' : 'final');
+const signalRows = (list, plan) => list.map((s) => [when(s.ts), stockLink(s.symbol), s.strategy + ' ' + s.name, s.cat, sideTag(s.side), num(s.price), num(s.stop), num(s.target), stateTag(s),
+  plan && s.stop !== null && s.target !== null ? button('Make plan', { type: 'signal_to_plan', id: s.id }) : null]);
+const signalHeads = ['When', 'Stock', 'Strategy', 'Category', 'Side', '>Price', '>Stop', '>Target', 'Status', ''];
 
 const views = {
   home: (d) => [
@@ -80,6 +150,32 @@ const views = {
       table(['Rule', 'Why', 'Added', ''], d.playbook.map((p) => [el('span', { class: p.active ? null : 'muted' }, p.text), p.why, when(p.ts),
         button(p.active ? 'Retire' : 'Restore', { type: 'playbook_toggle', id: p.id })]), 'No rules yet. The first nightly review will start the list.')];
   },
+  scanner: (d) => {
+    const shown = d.signals.filter((s) => (!scanCat || s.cat === scanCat) && (!scanSide || s.side === scanSide)
+      && (!scanState || (scanState === 'provisional') === !!s.provisional));
+    const found = Object.entries(d.counts).map(([c, n]) => c + ' ' + n).join(' · ');
+    return [muted('Screens from standard technical rules, not advice. Last 3 days. ' + (d.scan_last.at ? 'Last scan ' + when(d.scan_last.at) + '.' : 'No scan has run yet.') + (found ? ' ' + found : '')),
+      el('div', { class: 'row' },
+        choose([['', 'All categories'], ...d.categories.map((c) => [c, c])], scanCat, (v) => { scanCat = v; }),
+        choose([['', 'Both sides'], ['long', 'Long'], ['short', 'Short']], scanSide, (v) => { scanSide = v; }),
+        choose([['', 'Final and provisional'], ['final', 'Final'], ['provisional', 'Provisional']], scanState, (v) => { scanState = v; }),
+        button('Scan now', { type: 'scan_now' })),
+      table(signalHeads, signalRows(shown, true), 'No signals match.'),
+      el('details', { open: stratOpen, ontoggle: (e) => { stratOpen = e.target.open; } }, el('summary', {}, 'All ' + d.strategies.length + ' strategies'),
+        table(['Id', 'Strategy', 'Cat', 'Side', 'TF', 'On', 'Star', 'Last fired', '>Win %', '>Avg %', '>Trades'], d.strategies.map((s) => [s.id, s.name, s.cat, s.side, s.tf,
+          button(s.enabled ? 'On' : 'Off', { type: 'strategy_toggle', id: s.id }), button(s.starred ? '★' : '☆', { type: 'strategy_star', id: s.id }),
+          s.last_fired ? when(s.last_fired) : '—', num(s.win_pct, 1), num(s.avg_pct, 2), s.trades === null ? '—' : el('span', { title: s.bt_note || '' }, num(s.trades, 0))])))];
+  },
+  volume: (d) => {
+    const key = { symbol: (r) => r.symbol, vr: (r) => -(r.vr_adj ?? r.vr ?? -1), turnover: (r) => -(r.turnover_cr ?? -1), change: (r) => -Math.abs(r.change_pct ?? 0) }[volSort];
+    const rows = [...d.rows].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+    const mark = (r, text) => el('span', { class: r.spike ? (r.change_pct >= 0 ? 'up' : 'down') : null }, text);
+    return [muted('Volume ratio compares with the 20-day average; time-adjusted compares with the usual volume by this time of day. A spike is 2x volume with a 2% move. Buy and sell quantity needs Marwadi market data.'),
+      el('div', { class: 'row' }, choose([['symbol', 'Sort: stock'], ['vr', 'Sort: volume ratio'], ['turnover', 'Sort: turnover'], ['change', 'Sort: biggest move']], volSort, (v) => { volSort = v; })),
+      table(['Stock', '>Price', '>Change', '>Volume', '>Avg 20d', '>VR', '>VR time-adj', '>Turnover cr', '>VWAP', '>Delivery %', '>Deliv qty', '>Deliv VR', 'OBV', 'Spike'],
+        rows.map((r) => [stockLink(r.symbol), num(r.price), pct(r.change_pct), num(r.v_today, 0), num(r.va20, 0), mark(r, num(r.vr)), mark(r, num(r.vr_adj)), num(r.turnover_cr), num(r.vwap), num(r.delivery_pct, 1),
+          num(r.deliv_qty, 0), num(r.deliv_vr), r.obv_up === null ? '—' : r.obv_up ? 'accumulating' : 'weak', r.spike ? el('span', { class: 'tag ' + (r.change_pct >= 0 ? 'up' : 'down') }, 'spike') : '']), 'No volume data yet.')];
+  },
   stocks: (d) => {
     const symbol = el('input', { placeholder: 'NSE symbol' }), name = el('input', { placeholder: 'Company name' });
     const csv = el('textarea', { placeholder: 'Paste your holdings CSV here (needs symbol, quantity and average price columns)' });
@@ -95,6 +191,9 @@ const views = {
     const s = d.stock;
     return [muted(s.name), el('div', { class: 'num' }, num(s.price), ' ', pct(s.change_pct)),
       el('div', { class: 'row' }, note, el('button', { onclick: () => post({ type: 'note_add', symbol: s.symbol, text: note.value }) }, 'Add note')),
+      h2('Chart'), el('div', { class: 'row' }, ['D', '15m', '5m'].map((t) => el('a', { href: '#stock/' + encodeURIComponent(s.symbol) + '/' + t, class: t === d.chart.tf ? 'tag' : null }, t))),
+      svgChart(d.chart), muted(d.chart.status),
+      h2('Scanner signals'), table(signalHeads.slice(0, 9), signalRows(d.signals, false).map((r) => r.slice(0, 9)), 'No signals for this stock yet.'),
       h2('Notes and findings'), d.findings.length ? card(d.findings.map(findingItem)) : empty('Nothing yet.'),
       h2('Filings'), table(['When', 'Stock', 'Type', 'Filing'], d.filings.map(filingRow), 'No filings seen since the desk started.'),
       h2('News'), table(['When', 'Headline', 'Source'], d.news.map((n) => [when(n.published), link(n.url, n.title), n.source])),
@@ -117,6 +216,7 @@ const views = {
   },
   live: (d) => [muted('Refreshes every 2 seconds. NSE prices are a few seconds behind; BSE about 15 minutes.'), priceCards(d.quotes),
     h2('Active trade plans'), table(['Stock', 'Side', '>Entry', '>Stop', '>Target'], d.plans.map((p) => [stockLink(p.symbol), p.direction, num(p.entry), num(p.stop), num(p.target)]), 'No active plans.'),
+    h2('Latest scanner signals'), table(signalHeads.slice(0, 9), signalRows(d.signals, false).map((r) => r.slice(0, 9)), 'No signals yet.'),
     h2('Alerts'), alertRows(d.alerts)],
   predictions: (d) => [card(el('b', {}, d.stats.scored ? d.stats.right + ' of ' + d.stats.scored + ' right' : 'Nothing has come due yet'),
     d.stats.bands.map((b) => muted('When it said ' + b.claimed + ' it was right ' + b.actual_pct + '% of the time (' + b.count + ')'))),
@@ -135,6 +235,8 @@ const views = {
   data: (d) => [h2('Download'), el('div', { class: 'row' }, d.tables.map((t) => el('a', { href: '/export/' + t.name + '.csv' }, t.name + ' (' + t.rows + ')'))),
     h2('Economic calendar'), table(['When', 'Country', 'Event', 'Impact', 'Forecast', 'Previous'], d.events.map((e) => [when(e.at), e.country, e.title, e.impact, e.forecast, e.previous])),
     h2('News'), table(['When', 'Headline', 'Source', 'Stocks'], d.news.map((n) => [when(n.published), link(n.url, n.title), n.source, n.symbols])),
+    h2('Fundamentals (switches on the F rules and T18)'), muted('Paste a screener.in export. It needs an NSE code or company name column; ROE, ROCE, debt to equity, P/E, PEG, OPM, market cap and growth columns are matched by name. Only watchlist stocks are kept.'),
+    (() => { const box = el('textarea', { placeholder: 'Paste the CSV here' }); return [box, el('div', { class: 'row' }, el('button', { onclick: () => post({ type: 'fundamentals_import', csv: box.value }) }, 'Import fundamentals'))]; })(),
     h2('Captured from the browser'), muted('Token for the browser script: ' + d.token),
     d.captured.tables ? d.captured.tables.map((t) => table((t[0] || ['']).map(String), t.slice(1, 30))) : empty('Nothing captured yet.')],
   runs: (d) => [muted(usageText(d.usage)), table(['When', 'Job', 'Status', '>Seconds', 'Model', '>Tokens', 'Note'], d.runs.map((r) => [when(r.started), r.job,
@@ -149,7 +251,7 @@ const views = {
 let filingsAll = false;
 let shown = '';
 async function draw(force) {
-  const [name, arg] = (location.hash.slice(1) || 'home').split('/');
+  const [name, arg, arg2] = (location.hash.slice(1) || 'home').split('/');
   const view = views[name] ? name : 'home';
   const nav = document.getElementById('nav');
   nav.replaceChildren(el('b', {}, 'Market Desk'), ...PAGES.map(([id, label]) => el('a', { href: '#' + id, class: id === view || (view === 'stock' && id === 'files') ? 'on' : null }, label)));
@@ -157,14 +259,14 @@ async function draw(force) {
   const active = document.activeElement;
   if (!force && active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
   if (!force && [...document.querySelectorAll('main input, main textarea')].some((i) => i.value)) return;
-  const query = view === 'stock' ? '?symbol=' + encodeURIComponent(decodeURIComponent(arg || '')) : view === 'filings' && filingsAll ? '?all=1' : '';
+  const query = view === 'stock' ? '?symbol=' + encodeURIComponent(decodeURIComponent(arg || '')) + '&tf=' + encodeURIComponent(arg2 || 'D') : view === 'filings' && filingsAll ? '?all=1' : '';
   const main = document.getElementById('main');
   try {
     const res = await fetch('/api/' + view + query);
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     const title = view === 'stock' ? decodeURIComponent(arg || '') : PAGES.find((p) => p[0] === view)[1];
-    const text = JSON.stringify(data) + view + (arg || '');
+    const text = JSON.stringify(data) + view + (arg || '') + (arg2 || '');
     if (!force && text === shown) return;
     shown = text;
     main.replaceChildren(el('h1', {}, title), ...views[view](data).flat().filter(Boolean));

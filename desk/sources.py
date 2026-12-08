@@ -204,7 +204,39 @@ def prices() -> int:
         count += 1
     if not count:
         raise OSError("Yahoo returned no prices")
+    try:
+        store_bars(data, mapping)
+    except Exception as error:  # the scanner's bars must never break the price feed
+        core.log(f"store_bars failed: {type(error).__name__}: {error}")
     return count
+
+
+def store_bars(data, mapping: dict[str, str]) -> int:
+    """Every 1m bar of the watchlist (not the markets) into `bars`. INSERT OR REPLACE so the forming bar updates."""
+    watch = {s["symbol"] for s in core.watch_symbols()}
+    rows = []
+    for yahoo, symbol in mapping.items():
+        if symbol not in watch:
+            continue
+        try:
+            frame = data[yahoo].dropna(subset=["Close"])
+        except KeyError:
+            continue
+        for stamp, row in frame.iterrows():
+            volume = float(row["Volume"]) if row["Volume"] == row["Volume"] else 0.0
+            rows.append((symbol, "1m", stamp.timestamp(), float(row["Open"]), float(row["High"]), float(row["Low"]),
+                         float(row["Close"]), volume))
+    if rows:
+        db = core.db()
+        db.execute("BEGIN")
+        try:
+            db.executemany("INSERT OR REPLACE INTO bars (symbol, tf, ts, open, high, low, close, volume) "
+                           "VALUES (?,?,?,?,?,?,?,?)", rows)
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+    return len(rows)
 
 
 def metals() -> int:
@@ -304,6 +336,43 @@ def history() -> int:
     return count
 
 
+def store_history(data, mapping: dict[str, str], today: str) -> int:
+    """Yahoo daily bars into `daily` with INSERT OR IGNORE, so bhavcopy rows (which carry delivery %) always win."""
+    count = 0
+    for yahoo, symbol in mapping.items():
+        try:
+            frame = data[yahoo].dropna(subset=["Close"])
+        except KeyError:
+            continue
+        for stamp, row in frame.iterrows():
+            day = stamp.strftime("%Y-%m-%d")
+            if day >= today:
+                continue
+            count += core.run(
+                "INSERT OR IGNORE INTO daily (symbol, date, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?)",
+                symbol, day, float(row["Open"]), float(row["High"]), float(row["Low"]), float(row["Close"]),
+                float(row["Volume"]) if row["Volume"] == row["Volume"] else None).rowcount
+    return count
+
+
+def history_backfill() -> int:
+    """Two years of Yahoo daily bars for the watchlist: the 200-day average and 52-week levels need them."""
+    import yfinance as yf
+    mapping = {s["yahoo"]: s["symbol"] for s in core.watch_symbols() if s.get("yahoo")}
+    if not mapping:
+        return 0
+    data = yf.download(list(mapping), period="2y", interval="1d", group_by="ticker", progress=False,
+                       auto_adjust=False)
+    return store_history(data, mapping, core.today())
+
+
+def bhav_deep() -> int:
+    """One-off: about 260 NSE price files (about 100 MB, 3 minutes) for the market-wide scan. CLI only."""
+    added = bhavcopy(days=260)
+    core.kv_set("bhav_deep", core.today())
+    return added
+
+
 JUNK = re.compile(r"share price (today|live)|stock price live|latest stock news|^what is ", re.I)
 
 
@@ -373,7 +442,8 @@ def deals() -> int:
 
 
 COLLECTORS = {"stock_news": (stock_news, 900), "deals": (deals, 1800), "prices": (prices, 60), "metals": (metals, 60), "filings": (filings, 180), "news": (news, 300),
-              "calendar": (calendar, 3 * 3600), "bhavcopy": (bhavcopy, 1800), "history": (history, 6 * 3600)}
+              "calendar": (calendar, 3 * 3600), "bhavcopy": (bhavcopy, 1800), "history": (history, 6 * 3600),
+              "history_backfill": (history_backfill, 24 * 3600)}
 
 
 def collect(name: str) -> int | None:

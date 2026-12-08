@@ -13,6 +13,10 @@ Dashboard: **http://127.0.0.1:8790/** (this PC only). The design is in `PLAN.md`
     .venv\Scripts\python.exe desk.py status
     .venv\Scripts\python.exe desk.py run close
     .venv\Scripts\python.exe -m unittest discover -s tests
+    .venv\Scripts\python.exe desk.py scan [cat]        # run the strategy scanner once
+    .venv\Scripts\python.exe desk.py backtest [id|all] # replay the rules over stored history, with costs
+    .venv\Scripts\python.exe desk.py backfill          # 2 years of Yahoo daily bars for the watchlist
+    .venv\Scripts\python.exe desk.py backfill-market   # about 260 NSE price files, for the market-wide scan
     .\autostart.ps1            # set up automatic start
     .\autostart.ps1 -Remove    # undo it
 
@@ -21,6 +25,16 @@ Dashboard: **http://127.0.0.1:8790/** (this PC only). The design is in `PLAN.md`
 - `holidays`: NSE holidays as "YYYY-MM-DD" (the runs also detect them).
 - `ntfy_topic`: for phone alerts, install the ntfy app, pick a long random topic name, subscribe to it and put it here.
 - `auto_apply_changes`: true lets the nightly review's changes apply without approval.
+- `market_scan`: true also scans every NSE stock (close of 50 or more, 5 crore daily turnover) after the evening
+  price file. Run `desk.py backfill-market` once first.
+
+## Scanner, Volume and charts
+- **Scanner** lists signals from the 191 rules in `strategies/strategies.toon` (screens, not advice). *Make plan* turns one
+  into a trade-plan idea. Star a strategy to get alerts; switch off the ones whose backtest is negative.
+- **Volume** shows volume against normal, turnover, VWAP and delivery for each stock.
+- The stock page has a candle chart (D, 15m, 5m) with the signals marked.
+- **Fundamentals** (Data page): paste a screener.in CSV export to switch on the F rules and T18.
+- Scanner results use no Claude usage. Signals never count as watchlist alerts for the hourly run.
 
 ## Optional: read holdings from your Marwadi tab
 1. `.venv\Scripts\python.exe desk.py browser-script` writes `data\marwadi-capture.user.js`.

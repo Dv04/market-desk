@@ -43,6 +43,7 @@
     }
   },
   "auto_apply_changes": false,
+  "market_scan": false,
   "big_move_percent": 5,
   "notify_windows": true,
   "ntfy_topic": ""

@@ -6,7 +6,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import analyst, core, engine, server, sources
+from . import analyst, core, engine, scanner, server, sources
 
 # job: (times, weekdays only, minutes after its time during which it is still worth running)
 SCHEDULE = {
@@ -41,8 +41,8 @@ def worth_running(job: str) -> str:
     if job == "hourly":
         since = analyst._last_ok("hourly")
         since = max(since, analyst._last_ok("morning"), time.time() - 3600)
-        alerts = core.one("SELECT COUNT(*) AS n FROM alerts WHERE ts > ? AND (symbol != '' OR kind IN ('major news', 'market move'))",
-                          since)["n"]
+        alerts = core.one("SELECT COUNT(*) AS n FROM alerts WHERE ts > ? AND ((symbol != '' AND kind != 'signal') "
+                          "OR kind IN ('major news', 'market move'))", since)["n"]
         if not alerts:
             return "nothing changed on the watchlist"
     if job == "gold":
@@ -81,6 +81,7 @@ def backup() -> None:
     target.close()
     for old in sorted(folder.glob("desk-*.db"))[:-7]:
         old.unlink()
+    core.run("DELETE FROM bars WHERE ts < ?", time.time() - 8 * 86400)
     core.run("DELETE FROM news WHERE published < ?", time.time() - 45 * 86400)
     core.run("DELETE FROM filings WHERE symbol = '' AND published < ?", time.time() - 14 * 86400)
     core.kv_set("backup_day", core.today())
@@ -168,10 +169,11 @@ def serve() -> None:
         threading.Thread(target=httpd.serve_forever, daemon=True),
         threading.Thread(target=collector_loop, args=(["prices", "metals"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["filings", "news", "calendar", "deals"], stop), daemon=True),
-        threading.Thread(target=collector_loop, args=(["history", "bhavcopy"], stop), daemon=True),
+        threading.Thread(target=collector_loop, args=(["history", "history_backfill", "bhavcopy"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["stock_news"], stop), daemon=True),
         threading.Thread(target=stream_loop, args=(stop,), daemon=True),
         threading.Thread(target=watch_loop, args=(stop,), daemon=True),
+        threading.Thread(target=scanner.scan_loop, args=(stop,), daemon=True),
     ]
     for thread in threads:
         thread.start()
