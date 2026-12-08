@@ -1,0 +1,266 @@
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+os.environ["MARKET_DESK_DATA"] = tempfile.mkdtemp(prefix="desk-test-")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from desk import analyst, core, engine, server, service, sources  # noqa: E402
+
+engine.notify = lambda *a: None  # no pop-ups from tests
+
+
+def day(offset: int) -> str:
+    return (core.now_ist() + timedelta(days=offset)).strftime("%Y-%m-%d")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        for table in ("quotes", "daily", "filings", "predictions", "plans", "alerts", "runs", "kv", "stocks",
+                      "findings", "reports", "gems", "changes", "news", "events"):
+            core.run(f"DELETE FROM {table}")
+
+
+class Sources(Base):
+    def test_company_match_needs_whole_words(self):
+        stocks = core.watch_symbols()
+        self.assertEqual(sources.match_company("Azad Engineering Limited", stocks), "AZAD")
+        self.assertEqual(sources.match_company("Supreme Petrochem Limited", stocks), "SUPPETRO")
+        self.assertEqual(sources.match_company("PTC India Limited", stocks), "")
+        self.assertEqual(sources.match_company("Jashn Engineering Works", stocks), "")
+
+    def test_filing_feed(self):
+        raw = (b"<rss><channel><item><title>Capri Global Capital Limited</title><link>javascript:alert(1)</link>"
+               b"<description>Outcome |SUBJECT: Results</description><pubDate>08-Dec-2026 12:03:03</pubDate></item>"
+               b"</channel></rss>")
+        found = sources.parse_filings(raw, "announcement", core.watch_symbols())[0]
+        self.assertEqual((found["symbol"], found["url"]), ("CGCL", ""))
+        self.assertEqual(core.now_ist(found["published"]).strftime("%H:%M"), "12:03")
+
+    def test_bhavcopy(self):
+        raw = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, "
+               "AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
+               "AAA, EQ, 07-Dec-2026, 100, 101, 110, 99, 108, 109, 105, 5000, 5, 10, 100, -\n"
+               "BBB, GB, 07-Dec-2026, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1\n")
+        rows = sources.parse_bhavcopy(raw)
+        self.assertEqual(rows, [("AAA", "2026-12-07", 101.0, 110.0, 99.0, 109.0, 5000.0, 100.0, None)])
+
+    def test_nse_funds_cannot_overwrite_spot_metals(self):
+        header = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, "
+                  "AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER" + chr(10))
+        yesterday = (core.now_ist() - timedelta(days=1)).strftime("%d-%b-%Y")
+        line = ", EQ, " + yesterday + ", 1, 1, 1, 1, 1, 157, 1, 1, 1, 1, 1, 1" + chr(10)
+        original, sources.fetch = sources.fetch, lambda url: (header + "SILVER" + line + "AAA" + line).encode()
+        try:
+            sources.bhavcopy(days=4)
+        finally:
+            sources.fetch = original
+        self.assertEqual({r["symbol"] for r in core.rows("SELECT symbol FROM daily")}, {"AAA"})
+
+    def test_older_quote_never_overwrites_newer(self):
+        sources.save_quote("AZAD", 100, 1.0, 2000, "a")
+        sources.save_quote("AZAD", 90, None, 1000, "b")
+        sources.save_quote("AZAD", 101, None, 3000, "c")
+        self.assertEqual(core.one("SELECT price, change_pct FROM quotes"), {"price": 101, "change_pct": 1.0})
+
+
+class Engine(Base):
+    def test_plan_alerts_fire_once_from_the_correct_side(self):
+        core.insert("plans", ts=1, symbol="AZAD", direction="long", entry=105, stop=95, target=120, base=100,
+                    status="active")
+        sources.save_quote("AZAD", 100, 0, time.time(), "t")
+        self.assertEqual(engine.check_prices(), 0)
+        sources.save_quote("AZAD", 106, 0, time.time(), "t")
+        self.assertEqual(engine.check_prices(), 1)
+        self.assertEqual(engine.check_prices(), 0)
+        sources.save_quote("AZAD", 94, 0, time.time(), "t")
+        self.assertEqual(engine.check_prices(), 1)
+
+    def test_scoring_uses_the_real_close(self):
+        def predict(op, level):
+            return core.insert("predictions", ts=1, symbol="AZAD", op=op, level=level, due=day(-1), confidence=0.6,
+                               reason="r", status="open")
+        up, down = predict("above", 100), predict("below", 100)
+        core.insert("daily", symbol="AZAD", date=day(-1), close=104)
+        self.assertEqual(engine.score_predictions(), 2)
+        self.assertEqual(core.one("SELECT status FROM predictions WHERE id=?", up)["status"], "right")
+        self.assertEqual(core.one("SELECT status FROM predictions WHERE id=?", down)["status"], "wrong")
+
+    def test_scoring_waits_when_the_close_is_not_published(self):
+        core.insert("predictions", ts=1, symbol="AZAD", op="above", level=1, due=day(-1), confidence=0.6, reason="r",
+                    status="open")
+        core.insert("daily", symbol="AZAD", date=day(-2), close=104)
+        self.assertEqual(engine.score_predictions(), 0)
+
+
+class News(Base):
+    def add(self, title, url, symbols=""):
+        core.insert("news", id=title + url, title=title, url=url, source="s", symbols=symbols, gold=0,
+                    published=time.time(), fetched=time.time())
+
+    def test_stock_alert_only_for_important_headlines(self):
+        self.add("Jash Engineering wins large water order", "https://a.example/1", "JASH")
+        self.add("Jash Engineering wins big water order from city", "https://b.example/2", "JASH")
+        self.add("Jash Engineering celebrates founders day", "https://a.example/3", "JASH")
+        self.assertEqual(engine.check_news(), 1)
+        self.assertEqual(engine.check_news(), 0)
+
+    def test_long_company_name_does_not_hide_a_second_story(self):
+        self.add("Capri Global Capital raises funds through bonds", "https://a.example/1", "CGCL")
+        self.add("Capri Global Capital quarterly profit doubles", "https://a.example/2", "CGCL")
+        self.assertEqual(engine.check_news(), 2)
+
+    def test_routine_price_articles_are_not_major(self):
+        self.add("Gold prices today: rates shine on Fed rate hike buzz", "https://a.example/1")
+        self.add("Gold rates today shine amid Fed rate hike buzz", "https://b.example/2")
+        self.assertEqual(engine.check_news(), 0)
+
+    def test_major_story_needs_two_publishers(self):
+        self.add("RBI surprises with repo rate cut of 50 points", "https://a.example/1")
+        self.assertEqual(engine.check_news(), 0)
+        self.add("Surprise repo rate cut: RBI lowers by 50 points", "https://b.example/2")
+        self.assertEqual(engine.check_news(), 1)
+
+    def test_market_move(self):
+        sources.save_quote("NIFTY", 25000, -2.1, time.time(), "t")
+        self.assertEqual(engine.check_market(), 1)
+        self.assertEqual(engine.check_market(), 0)
+
+    def test_deals_keep_only_watched_stocks(self):
+        raw = ("Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price" + chr(10)
+               + "07-Dec-2026,SPLPETRO,Supreme Petrochem,SOME FUND,BUY,1000,680" + chr(10)
+               + "07-Dec-2026,OTHER,Other,X,SELL,1,1" + chr(10))
+        found = sources.parse_deals(raw, "bulk deal", core.watch_symbols())
+        self.assertEqual([(f["symbol"], f["title"]) for f in found],
+                         [("SUPPETRO", "BUY 1000 shares at 680 by SOME FUND")])
+
+
+class Analyst(Base):
+    def store(self, **out):
+        return analyst.store_market("close", 1, {"headline": "h", "summary": [], "findings": [], **out})
+
+    def test_bad_output_is_rejected(self):
+        sources.save_quote("AZAD", 100, 0, time.time(), "t")
+        note = self.store(
+            findings=[{"symbol": "AZAD", "kind": "finding", "headline": "x", "source": "s", "url": "file:///c"}],
+            predictions=[{"symbol": "AZAD", "op": "above", "level": 900, "due": day(5), "confidence": 0.7, "reason": "r"},
+                         {"symbol": "AZAD", "op": "above", "level": 105, "due": day(-3), "confidence": 0.7, "reason": "r"},
+                         {"symbol": "ZZZ", "op": "above", "level": 105, "due": day(5), "confidence": 0.7, "reason": "r"}],
+            plans=[{"symbol": "AZAD", "direction": "long", "entry": 100, "stop": 110, "target": 120, "reason": "r"}])
+        self.assertIn("without a source link", note)
+        for table in ("findings", "predictions", "plans"):
+            self.assertEqual(core.rows(f"SELECT * FROM {table}"), [])
+
+    def test_good_output_is_stored_as_ideas(self):
+        sources.save_quote("AZAD", 100, 0, time.time(), "t")
+        self.store(predictions=[{"symbol": "azad", "op": "above", "level": 105, "due": day(5), "confidence": 0.7,
+                                 "reason": "r"}],
+                   plans=[{"symbol": "AZAD", "direction": "long", "entry": 101, "stop": 95, "target": 115,
+                           "reason": "r"}])
+        self.assertEqual(core.one("SELECT status, base FROM predictions"), {"status": "open", "base": 100})
+        self.assertEqual(core.one("SELECT status FROM plans")["status"], "idea")
+
+    def test_holdings_never_reach_claude(self):
+        core.insert("stocks", symbol="AZAD", qty=4321, avg_price=987.65)
+        pack = analyst.context("close")
+        self.assertIn("AZAD = Azad Engineering (held)", pack)
+        self.assertNotIn("4321", pack)
+        self.assertNotIn("987.65", pack)
+
+    def test_claude_gets_web_tools_only(self):
+        cmd = analyst.command("close")
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "WebSearch,WebFetch")
+        self.assertEqual(analyst.command("review")[analyst.command("review").index("--tools") + 1], "")
+        for flag in ("--restricted", "--strict-mcp-config"):
+            self.assertIn(flag, cmd)
+
+    def test_usage_guard(self):
+        later = time.time() + 3600
+        core.kv_set("usage", {"five_hour": {"utilization": 0.72, "resetsAt": later}})
+        self.assertTrue(analyst.may_run("gold"))
+        self.assertEqual(analyst.may_run("close"), "")
+        core.kv_set("usage", {"five_hour": {"utilization": 0.99, "resetsAt": time.time() - 1}})
+        self.assertEqual(analyst.may_run("gold"), "")
+
+    def test_two_failures_revert_a_recent_change(self):
+        core.insert("changes", ts=1, job="gold", instruction="i", why="w", status="applied", decided=time.time())
+        for _ in range(2):
+            core.insert("runs", job="gold", slot="s", started=time.time(), status="error")
+        self.assertEqual(analyst.revert_failing_changes("gold"), 1)
+
+    def test_stream_parsing(self):
+        lines = [{"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.5}}}},
+                 {"type": "result", "structured_output": {"a": 1}}]
+        parsed = analyst.parse_stream("noise\n" + "\n".join(map(json.dumps, lines)))
+        self.assertEqual(parsed["usage"]["five_hour"]["utilization"], 0.5)
+        self.assertEqual(parsed["result"]["structured_output"], {"a": 1})
+
+
+class Schedule(Base):
+    def at(self, text):
+        return datetime.fromisoformat(text).replace(tzinfo=core.IST)
+
+    def test_catch_up_only_while_useful(self):
+        self.assertEqual(service.latest_slot("morning", self.at("2026-12-08 09:30"))[0], "morning:2026-12-08 08:45")
+        self.assertIsNone(service.latest_slot("morning", self.at("2026-12-08 12:00")))
+        self.assertIsNone(service.latest_slot("close", self.at("2026-12-12 17:00")))  # Saturday
+        self.assertEqual(service.latest_slot("review", self.at("2026-12-09 07:00"))[0], "review:2026-12-08 21:30")
+
+    def test_quiet_hour_is_skipped(self):
+        self.assertTrue(service.worth_running("hourly"))
+        engine.alert("k", "AZAD", "big move", "m")
+        self.assertEqual(service.worth_running("hourly"), "")
+
+
+class Dashboard(Base):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = server.make_server(0)
+        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def request(self, path, body=None, headers=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res:
+                return res.status, res.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    def test_every_page_answers(self):
+        for name in ("home", "news", "strategy", "stocks", "files", "stock?symbol=AZAD", "findings", "plans", "live",
+                     "predictions", "lessons", "gems", "filings", "data", "runs", "changes"):
+            self.assertEqual(self.request("/api/" + name)[0], 200, name)
+        for path in ("/", "/app.js", "/style.css", "/export/daily.csv"):
+            self.assertEqual(self.request(path)[0], 200, path)
+
+    def test_outsiders_are_refused(self):
+        self.assertEqual(self.request("/api/home", headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.request("/api/action", {"type": "playbook_add", "text": "x"})[0], 403)
+        self.assertEqual(self.request("/capture", {"tables": []}, {"X-Desk-Token": "wrong"})[0], 403)
+        self.assertEqual(self.request("/../config.json")[0], 404)
+        self.assertEqual(self.request("/export/kv.csv")[0], 404)
+
+    def test_holdings_import(self):
+        csv_text = "Report\nScrip Name,Net Qty,Avg Price,LTP\nSPLPETRO-EQ,10,\"1,234.50\",700\nTotal,,,\n"
+        status, body = self.request("/api/action", {"type": "holdings_import", "csv": csv_text}, {"X-Desk": "1"})
+        self.assertEqual((status, json.loads(body)["count"]), (200, 1))
+        self.assertEqual(core.one("SELECT symbol, qty, avg_price FROM stocks"),
+                         {"symbol": "SUPPETRO", "qty": 10, "avg_price": 1234.5})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,304 @@
+"""The local dashboard server. 127.0.0.1 only."""
+import csv
+import io
+import json
+import re
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from . import analyst, core, engine
+
+WEB = core.ROOT / "desk" / "web"
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css"}
+
+
+def capture_token() -> str:
+    token = core.kv_get("capture_token")
+    if not token:
+        token = secrets.token_hex(16)
+        core.kv_set("capture_token", token)
+    return token
+
+
+def _reports(job: str | None = None, limit: int = 20) -> list[dict]:
+    where, args = ("WHERE job = ?", [job]) if job else ("", [])
+    found = core.rows(f"SELECT * FROM reports {where} ORDER BY ts DESC LIMIT ?", *args, limit)
+    for report in found:
+        report["items"] = json.loads(report["items"] or "[]")
+    return found
+
+
+def _quotes() -> list[dict]:
+    names = {e["symbol"]: e["name"] for e in core.config()["markets"] + core.watch_symbols()}
+    found = {q["symbol"]: q for q in core.rows("SELECT * FROM quotes")}
+    return [{**found.get(s, {}), "symbol": s, "name": n} for s, n in names.items()]
+
+
+def _stocks() -> list[dict]:
+    quotes = {q["symbol"]: q for q in core.rows("SELECT * FROM quotes")}
+    mine = {s["symbol"]: s for s in core.rows("SELECT * FROM stocks")}
+    out = []
+    for stock in core.watch_symbols():
+        symbol = stock["symbol"]
+        quote, own = quotes.get(symbol, {}), mine.get(symbol, {})
+        counts = core.one(
+            "SELECT (SELECT COUNT(*) FROM filings WHERE symbol=?1) AS filings, "
+            "(SELECT COUNT(*) FROM findings WHERE symbol=?1) AS findings, "
+            "(SELECT COUNT(*) FROM findings WHERE symbol=?1 AND kind='company_note') AS notes", symbol)
+        pnl = None
+        if own.get("qty") and own.get("avg_price") and quote.get("price"):
+            pnl = round((quote["price"] - own["avg_price"]) * own["qty"], 2)
+        out.append({"symbol": symbol, "name": stock["name"], "price": quote.get("price"),
+                    "change_pct": quote.get("change_pct"), "asof": quote.get("asof"), "qty": own.get("qty"),
+                    "avg_price": own.get("avg_price"), "pnl": pnl, **counts})
+    return out
+
+
+def page(name: str, query: dict) -> dict:
+    if name == "home":
+        return {"quotes": _quotes(), "feeds": engine.feed_health(), "usage": analyst.usage(),
+                "alerts": core.rows("SELECT * FROM alerts ORDER BY ts DESC LIMIT 25"),
+                "reports": [r for job in ("morning", "hourly", "close", "gold", "review") for r in _reports(job, 1)],
+                "pending": core.one("SELECT COUNT(*) AS n FROM changes WHERE status='pending'")["n"]}
+    if name == "strategy":
+        return {"playbook": core.rows("SELECT * FROM playbook ORDER BY active DESC, ts DESC LIMIT 200")}
+    if name in ("stocks", "files"):
+        return {"stocks": _stocks()}
+    if name == "stock":
+        symbol = query.get("symbol", [""])[0]
+        return {"stock": next((s for s in _stocks() if s["symbol"] == symbol), {"symbol": symbol, "name": symbol}),
+                "findings": core.rows("SELECT * FROM findings WHERE symbol=? ORDER BY ts DESC LIMIT 100", symbol),
+                "filings": core.rows("SELECT * FROM filings WHERE symbol=? ORDER BY published DESC LIMIT 60", symbol),
+                "news": core.rows("SELECT * FROM news WHERE ','||symbols||',' LIKE ? ORDER BY published DESC LIMIT 30",
+                                  f"%,{symbol},%"),
+                "plans": core.rows("SELECT * FROM plans WHERE symbol=? ORDER BY ts DESC", symbol),
+                "predictions": core.rows("SELECT * FROM predictions WHERE symbol=? ORDER BY ts DESC", symbol),
+                "daily": core.rows("SELECT date, close, volume FROM daily WHERE symbol=? ORDER BY date DESC LIMIT 120",
+                                   symbol)}
+    if name == "findings":
+        return {"findings": core.rows("SELECT * FROM findings ORDER BY ts DESC LIMIT 300"), "reports": _reports(limit=30)}
+    if name == "plans":
+        quotes = {q["symbol"]: q["price"] for q in core.rows("SELECT symbol, price FROM quotes")}
+        plans = core.rows("SELECT * FROM plans ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'idea' THEN 1 ELSE 2 END, "
+                          "ts DESC LIMIT 200")
+        return {"plans": [{**p, "now": quotes.get(p["symbol"])} for p in plans]}
+    if name == "live":
+        return {"quotes": _quotes(), "plans": core.rows("SELECT * FROM plans WHERE status='active'"),
+                "alerts": core.rows("SELECT * FROM alerts ORDER BY ts DESC LIMIT 40")}
+    if name == "predictions":
+        return {"predictions": core.rows("SELECT * FROM predictions ORDER BY (status!='open'), due DESC LIMIT 300"),
+                "stats": engine.prediction_stats()}
+    if name == "lessons":
+        return {"lessons": core.rows("SELECT * FROM lessons ORDER BY ts DESC LIMIT 200")}
+    if name == "gems":
+        return {"gems": core.rows("SELECT * FROM gems ORDER BY updated DESC"), "candidates": engine.gem_candidates(25)}
+    if name == "filings":
+        everything = query.get("all", ["0"])[0] == "1"
+        where = "" if everything else "WHERE symbol != ''"
+        return {"results": core.rows("SELECT * FROM findings WHERE kind='result' ORDER BY ts DESC LIMIT 60"),
+                "filings": core.rows(f"SELECT * FROM filings {where} ORDER BY published DESC LIMIT 200"),
+                "all": everything}
+    if name == "news":
+        return {"alerts": core.rows("SELECT * FROM alerts WHERE kind IN ('major news','market move','data due soon') "
+                                    "ORDER BY ts DESC LIMIT 20"),
+                "mine": core.rows("SELECT * FROM news WHERE symbols != '' ORDER BY published DESC LIMIT 100"),
+                "market": core.rows("SELECT * FROM news WHERE symbols = '' ORDER BY published DESC LIMIT 60")}
+    if name == "data":
+        return {"tables": [{"name": t, "rows": core.one(f"SELECT COUNT(*) AS n FROM {t}")["n"]} for t in EXPORTS],
+                "news": core.rows("SELECT * FROM news ORDER BY published DESC LIMIT 80"),
+                "events": core.rows("SELECT * FROM events WHERE at > ? ORDER BY at LIMIT 60", time.time() - 86400),
+                "captured": core.kv_get("capture", {}), "token": capture_token()}
+    if name == "runs":
+        return {"runs": core.rows("SELECT * FROM runs ORDER BY started DESC LIMIT 200"), "usage": analyst.usage(),
+                "feeds": engine.feed_health()}
+    if name == "changes":
+        return {"changes": core.rows("SELECT * FROM changes ORDER BY (status!='pending'), ts DESC LIMIT 100")}
+    raise KeyError(name)
+
+
+EXPORTS = ["daily", "quotes", "filings", "news", "findings", "predictions", "plans", "gems", "lessons", "runs"]
+
+
+def export_csv(table: str) -> str:
+    if table not in EXPORTS:
+        raise KeyError(table)
+    found = core.rows(f"SELECT * FROM {table} ORDER BY rowid DESC LIMIT 50000")
+    out = io.StringIO()
+    if found:
+        writer = csv.DictWriter(out, fieldnames=list(found[0]))
+        writer.writeheader()
+        for row in found:  # a leading =, +, - or @ in text would run as a formula in Excel
+            writer.writerow({k: "'" + v if isinstance(v, str) and v[:1] in "=+-@" else v for k, v in row.items()})
+    return out.getvalue()
+
+
+def _number(value) -> float | None:
+    try:
+        return float(re.sub(r"[,\s₹]", "", str(value)))
+    except ValueError:
+        return None
+
+
+def import_holdings(table: list[list[str]]) -> int:
+    """Rows with a header naming symbol, quantity and average price (CSV export or captured page table)."""
+    wanted = {"symbol": ("symbol", "scrip", "stock", "instrument", "security", "company"),
+              "qty": ("qty", "quantity", "holding"), "avg": ("avg", "average", "buy price", "cost price", "rate")}
+    for index, header in enumerate(table):
+        columns = {}
+        for key, words in wanted.items():
+            for position, cell in enumerate(header):
+                if position not in columns.values() and any(w in str(cell).lower() for w in words):
+                    columns[key] = position
+                    break
+        if len(columns) == 3:
+            break
+    else:
+        return 0
+    aliases = {s["nse"]: s["symbol"] for s in core.watch_symbols() if s["nse"]}
+    count = 0
+    for row in table[index + 1:]:
+        if len(row) <= max(columns.values()):
+            continue
+        words = str(row[columns["symbol"]]).upper().split()
+        symbol = re.sub(r"-(EQ|BE|IV|SM)$", "", words[0]) if words else ""
+        qty, average = _number(row[columns["qty"]]), _number(row[columns["avg"]])
+        if not re.fullmatch(r"[A-Z0-9&-]{2,20}", symbol) or qty is None or average is None:
+            continue
+        symbol = aliases.get(symbol, symbol)
+        core.run("INSERT INTO stocks (symbol, name, qty, avg_price) VALUES (?,?,?,?) ON CONFLICT(symbol) DO UPDATE "
+                 "SET qty=excluded.qty, avg_price=excluded.avg_price", symbol, None, qty, average)
+        count += 1
+    return count
+
+
+def action(body: dict) -> dict:
+    kind, now = body.get("type"), time.time()
+    if kind == "plan_status" and body["status"] in ("active", "closed", "dropped", "idea"):
+        plan = core.one("SELECT * FROM plans WHERE id=?", body["id"])
+        quote = core.one("SELECT price FROM quotes WHERE symbol=?", plan["symbol"]) if plan else None
+        price = quote["price"] if quote else None
+        if body["status"] == "closed" and price:
+            sign = 1 if plan["direction"] == "long" else -1
+            core.run("UPDATE plans SET status='closed', closed_price=?, closed_ts=?, result_pct=? WHERE id=?",
+                     price, now, round(sign * (price / plan["entry"] - 1) * 100, 2), plan["id"])
+        else:
+            core.run("UPDATE plans SET status=?, base=COALESCE(?, base) WHERE id=?", body["status"],
+                     price if body["status"] == "active" else None, body["id"])
+    elif kind == "plan_add":
+        symbol = body["symbol"].strip().upper()
+        plan = {"symbol": symbol, "direction": body["direction"], "entry": float(body["entry"]),
+                "stop": float(body["stop"]), "target": float(body["target"])}
+        problem = analyst.valid_plan(plan)
+        if problem:
+            return {"ok": False, "error": problem}
+        quote = core.one("SELECT price FROM quotes WHERE symbol=?", symbol)
+        core.insert("plans", ts=now, reason=body.get("reason", "")[:1500], status="idea",
+                    base=quote["price"] if quote else None, **plan)
+    elif kind == "gem_stage" and body["stage"] in ("spotted", "researching", "watching", "plan", "dropped"):
+        core.run("UPDATE gems SET stage=?, updated=? WHERE id=?", body["stage"], now, body["id"])
+    elif kind == "change_status" and body["status"] in ("applied", "rejected", "reverted"):
+        core.run("UPDATE changes SET status=?, decided=? WHERE id=?", body["status"], now, body["id"])
+    elif kind == "playbook_add" and body["text"].strip():
+        core.insert("playbook", ts=now, text=body["text"].strip()[:400], why="added by you", active=1)
+    elif kind == "playbook_toggle":
+        core.run("UPDATE playbook SET active = 1 - active WHERE id=?", body["id"])
+    elif kind == "note_add" and body["text"].strip():
+        core.insert("findings", ts=now, symbol=body["symbol"].upper()[:20], kind="company_note",
+                    headline=body["text"].strip()[:300], detail="", source="your note", url="")
+    elif kind == "stock_add":
+        symbol = body["symbol"].strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&-]{2,20}", symbol):
+            return {"ok": False, "error": "that is not an NSE symbol"}
+        core.run("INSERT OR IGNORE INTO stocks (symbol, name) VALUES (?,?)", symbol, body.get("name", "").strip()[:100]
+                 or None)
+    elif kind == "holdings_import":
+        count = import_holdings([row for row in csv.reader(io.StringIO(body["csv"]))])
+        return {"ok": count > 0, "count": count, "error": None if count else
+                "no rows found: the file needs symbol, quantity and average price columns"}
+    elif kind == "run_job" and body["job"] in analyst.REVIEW_SCHEMA["properties"]["changes"]["items"][
+            "properties"]["job"]["enum"] + ["review"]:
+        threading.Thread(target=analyst.run_job, args=(body["job"], "", True), daemon=True).start()
+    else:
+        return {"ok": False, "error": "unknown action"}
+    return {"ok": True}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status: int, body: bytes, content: str, extra: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data, status: int = 200) -> None:
+        self._send(status, json.dumps(data).encode(), "application/json")
+
+    def _local(self) -> bool:
+        """Refuse other host names (DNS rebinding)."""
+        port = self.server.server_address[1]
+        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def do_GET(self):
+        if not self._local():
+            return self._json({"error": "forbidden"}, 403)
+        url = urlparse(self.path)
+        try:
+            if url.path.startswith("/api/"):
+                return self._json(page(url.path[5:], parse_qs(url.query)))
+            if url.path.startswith("/export/"):
+                table = url.path[8:].removesuffix(".csv")
+                return self._send(200, export_csv(table).encode("utf-8-sig"), "text/csv",
+                                  {"Content-Disposition": f"attachment; filename={table}.csv"})
+            name = "index.html" if url.path == "/" else url.path.lstrip("/")
+            if name in ("index.html", "app.js", "style.css"):
+                path = WEB / name
+                return self._send(200, path.read_bytes(), TYPES[path.suffix])
+            return self._json({"error": "not found"}, 404)
+        except KeyError:
+            return self._json({"error": "not found"}, 404)
+        except Exception as error:
+            core.log(f"GET {url.path}: {type(error).__name__}: {error}")
+            return self._json({"error": "server error"}, 500)
+
+    def do_POST(self):
+        if not self._local():
+            return self._json({"error": "forbidden"}, 403)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 2_000_000:
+                return self._json({"error": "bad request"}, 400)
+            body = json.loads(self.rfile.read(length))
+            if self.path == "/capture":  # the read-only browser script
+                if not secrets.compare_digest(self.headers.get("X-Desk-Token", ""), capture_token()):
+                    return self._json({"error": "forbidden"}, 403)
+                tables = [[[str(c)[:200] for c in row[:30]] for row in t[:300]] for t in body.get("tables", [])[:10]]
+                core.kv_set("capture", {"at": time.time(), "title": str(body.get("title", ""))[:100], "tables": tables})
+                imported = sum(import_holdings(t) for t in tables) if body.get("holdings") else 0
+                return self._json({"ok": True, "imported": imported})
+            # a custom header cannot be sent cross-site without permission this server never gives
+            if self.path != "/api/action" or self.headers.get("X-Desk") != "1":
+                return self._json({"error": "forbidden"}, 403)
+            return self._json(action(body))
+        except (KeyError, ValueError, TypeError, AttributeError) as error:
+            return self._json({"ok": False, "error": f"bad request: {error}"}, 400)
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False  # on Windows, reuse would let a second copy bind the same port
+    daemon_threads = True
+
+
+def make_server(port: int) -> Server:
+    return Server(("127.0.0.1", port), Handler)

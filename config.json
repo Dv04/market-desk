@@ -1,0 +1,49 @@
+{
+  "port": 8790,
+  "stocks": [
+    {"symbol": "ASHAPURMIN", "name": "Ashapura Minechem", "nse": "ASHAPURMIN", "yahoo": "ASHAPURMIN.NS", "match": ["Ashapura Minechem"]},
+    {"symbol": "ASMTEC", "name": "ASM Technologies", "nse": "ASMTEC", "yahoo": "ASMTEC.BO", "match": ["ASM Technologies"]},
+    {"symbol": "AZAD", "name": "Azad Engineering", "nse": "AZAD", "yahoo": "AZAD.NS", "match": ["Azad Engineering"]},
+    {"symbol": "CGCL", "name": "Capri Global", "nse": "CGCL", "yahoo": "CGCL.NS", "match": ["Capri Global Capital"]},
+    {"symbol": "IRBINVIT", "name": "IRB InvIT", "nse": "IRBINVIT", "yahoo": "IRBINVIT-IV.NS", "match": ["IRB InvIT"]},
+    {"symbol": "INDIGRID", "name": "IndiGrid InvIT", "nse": "INDIGRID", "yahoo": "INDIGRID-IV.NS", "match": ["IndiGrid", "India Grid Trust"]},
+    {"symbol": "PGINVIT", "name": "PowerGrid InvIT", "nse": "PGINVIT", "yahoo": "PGINVIT-IV.NS", "match": ["Powergrid Infrastructure Investment", "PowerGrid InvIT"]},
+    {"symbol": "NSE", "name": "NSE (unlisted)", "nse": "", "yahoo": "", "match": ["NSE IPO", "National Stock Exchange of India IPO", "NSE unlisted"]},
+    {"symbol": "AHCL", "name": "Anlon Healthcare", "nse": "AHCL", "yahoo": "AHCL.NS", "match": ["Anlon Healthcare"]},
+    {"symbol": "ACI", "name": "Archean Chemical", "nse": "ACI", "yahoo": "ACI.NS", "match": ["Archean Chemical"]},
+    {"symbol": "SUPPETRO", "name": "Supreme Petrochem", "nse": "SPLPETRO", "yahoo": "SPLPETRO.NS", "match": ["Supreme Petrochem"]},
+    {"symbol": "JASH", "name": "Jash Engineering", "nse": "JASH", "yahoo": "JASH.NS", "match": ["Jash Engineering"]},
+    {"symbol": "PTCIL", "name": "PTC Industries", "nse": "PTCIL", "yahoo": "PTCIL.NS", "match": ["PTC Industries"]},
+    {"symbol": "WELENT", "name": "Welspun Enterprises", "nse": "WELENT", "yahoo": "WELENT.NS", "match": ["Welspun Enterprises"]}
+  ],
+  "markets": [
+    {"symbol": "NIFTY", "name": "Nifty 50", "yahoo": "^NSEI"},
+    {"symbol": "SENSEX", "name": "Sensex", "yahoo": "^BSESN"},
+    {"symbol": "BANKNIFTY", "name": "Bank Nifty", "yahoo": "^NSEBANK"},
+    {"symbol": "USDINR", "name": "USD/INR", "yahoo": "INR=X"},
+    {"symbol": "DXY", "name": "Dollar index", "yahoo": "DX-Y.NYB"},
+    {"symbol": "BRENT", "name": "Brent crude", "yahoo": "BZ=F"},
+    {"symbol": "US10Y", "name": "US 10Y yield", "yahoo": "^TNX"},
+    {"symbol": "GOLD", "name": "Gold spot US$/oz", "yahoo": ""},
+    {"symbol": "SILVER", "name": "Silver spot US$/oz", "yahoo": ""}
+  ],
+  "holidays": [],
+  "claude": {
+    "enabled": true,
+    "path": "~/.local/bin/claude.exe",
+    "max_runs_per_day": 12,
+    "low_priority_stop": {"five_hour": 0.70, "seven_day": 0.75},
+    "all_stop": {"five_hour": 0.90, "seven_day": 0.90},
+    "jobs": {
+      "morning": {"model": "sonnet", "effort": "medium"},
+      "hourly": {"model": "sonnet", "effort": "low"},
+      "close": {"model": "opus", "effort": "medium"},
+      "gold": {"model": "sonnet", "effort": "low"},
+      "review": {"model": "opus", "effort": "medium"}
+    }
+  },
+  "auto_apply_changes": false,
+  "big_move_percent": 5,
+  "notify_windows": true,
+  "ntfy_topic": ""
+}

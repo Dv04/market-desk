@@ -1,0 +1,32 @@
+:root{--bg:#f6f6f4;--panel:#fff;--fg:#1c1c1a;--muted:#6c6c66;--line:#e2e2dd;--up:#12703c;--down:#b3261e;--warn:#8a5a00;--accent:#2b5fd9}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--panel:#1e1e1c;--fg:#ecece8;--muted:#9a9a92;--line:#33332f;--up:#4cc47f;--down:#ff7a70;--warn:#e0a63a;--accent:#7ea3ff}}
+*{box-sizing:border-box}
+body{margin:0;display:flex;min-height:100vh;background:var(--bg);color:var(--fg);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+nav{width:172px;flex:none;padding:14px 8px;border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow:auto}
+nav b{display:block;padding:0 10px 12px;font-size:16px}
+nav a{display:block;padding:6px 10px;border-radius:6px;color:var(--fg);text-decoration:none}
+nav a.on{background:var(--accent);color:#fff}
+main{flex:1;padding:18px 22px;min-width:0;max-width:1200px}
+h1{margin:0 0 12px;font-size:21px}
+h2{margin:22px 0 8px;font-size:15px}
+a{color:var(--accent)}
+.muted{color:var(--muted);font-size:12px}
+.up{color:var(--up)}.down{color:var(--down)}.warn{color:var(--warn)}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.cols{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}
+.num{font-size:19px;font-variant-numeric:tabular-nums}
+.item{padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.item:first-child{border-top:0}
+.item{white-space:pre-line}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line)}
+th,td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 10px}
+button{cursor:pointer}
+textarea{width:100%;min-height:90px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.tag{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:0 7px;font-size:11px}
+@media (max-width:760px){body{display:block}nav{width:auto;height:auto;position:static;display:flex;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}nav b{width:100%}main{padding:12px}}
