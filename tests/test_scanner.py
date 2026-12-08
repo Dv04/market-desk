@@ -23,7 +23,7 @@ engine.notify = lambda *a: None  # no pop-ups from tests
 
 TABLES = ("quotes", "daily", "filings", "predictions", "plans", "alerts", "runs", "kv", "stocks", "findings",
           "reports", "gems", "changes", "news", "events", "bars", "signals", "strategy_state", "fundamentals",
-          "backtests")
+          "backtests", "index_daily", "universe")
 FLAT = (100, 101, 99, 100, 1000)
 
 

@@ -1,6 +1,6 @@
 'use strict';
 // All outside text is placed with textContent (never as HTML), and only http(s) links become links.
-const PAGES = [['home', 'Home'], ['news', 'News'], ['strategy', 'Strategy'], ['stocks', 'Stocks'], ['scanner', 'Scanner'], ['volume', 'Volume'], ['files', 'Company files'],
+const PAGES = [['home', 'Home'], ['news', 'News'], ['strategy', 'Strategy'], ['stocks', 'Stocks'], ['scanner', 'Scanner'], ['volume', 'Volume'], ['sectors', 'Sectors'], ['movers', 'Movers'], ['files', 'Company files'],
   ['findings', 'Findings'], ['plans', 'Trade plans'], ['live', 'Live watch'], ['predictions', 'Predictions'],
   ['lessons', 'Lessons'], ['gems', 'Gems'], ['filings', 'Results & filings'], ['data', 'Data'], ['runs', 'Runs'],
   ['changes', 'Changes']];
@@ -119,6 +119,12 @@ function svgChart(ch) {
 }
 
 let scanCat = '', scanSide = '', scanState = '', stratOpen = false, volSort = 'symbol';
+let period = '1w', moversAll = false;
+const PERIOD_NAMES = [['1d', '1 day'], ['1w', '1 week'], ['2w', '2 weeks'], ['1m', '1 month']];
+const signed = (v, d = 2) => v === null || v === undefined ? el('span', { class: 'muted' }, '—') : el('span', { class: v >= 0 ? 'up' : 'down' }, (v >= 0 ? '+' : '') + Number(v).toFixed(d));
+const moved = (n) => n === null || n === undefined ? '—' : n === 0 ? '·' : el('span', { class: n > 0 ? 'up' : 'down' }, (n > 0 ? '▲ ' : '▼ ') + Math.abs(n));
+const periodPicker = () => choose(PERIOD_NAMES, period, (v) => { period = v; });
+const nameRet = (x) => x ? el('span', {}, stockLink(x.symbol), ' ', signed(x.ret, 1)) : '—';
 const choose = (options, value, set) => el('select', { onchange: (e) => { set(e.target.value); draw(true); } },
   options.map(([v, t]) => el('option', { value: v, selected: v === value }, t)));
 const sideTag = (s) => el('span', { class: s === 'long' ? 'up' : 'down' }, s);
@@ -175,6 +181,38 @@ const views = {
       table(['Stock', '>Price', '>Change', '>Volume', '>Avg 20d', '>VR', '>VR time-adj', '>Turnover cr', '>VWAP', '>Delivery %', '>Deliv qty', '>Deliv VR', 'OBV', 'Spike'],
         rows.map((r) => [stockLink(r.symbol), num(r.price), pct(r.change_pct), num(r.v_today, 0), num(r.va20, 0), mark(r, num(r.vr)), mark(r, num(r.vr_adj)), num(r.turnover_cr), num(r.vwap), num(r.delivery_pct, 1),
           num(r.deliv_qty, 0), num(r.deliv_vr), r.obv_up === null ? '—' : r.obv_up ? 'accumulating' : 'weak', r.spike ? el('span', { class: 'tag ' + (r.change_pct >= 0 ? 'up' : 'down') }, 'spike') : '']), 'No volume data yet.')];
+  },
+  sectors: (d) => {
+    const s = d.sectors, label = PERIOD_NAMES.find((p) => p[0] === period)[1];
+    if (!s.rows.length && !d.industries.length) return [empty('Nothing yet. The NSE index files and the Nifty Total Market list are fetched in the evening (about 18:00 India time) and on first start.')];
+    const rows = [...s.rows].sort((a, b) => (a.rank[period] ?? 999) - (b.rank[period] ?? 999));
+    const bench = s.benchmark;
+    const industries = [...d.industries].sort((a, b) => (b.stats[period].median ?? -999) - (a.stats[period].median ?? -999));
+    const note = (d.adjusted ? d.adjusted + ' stock(s) had a split or bonus in the last 21 sessions and are adjusted (the move on that day is approximate). ' : '') + (d.unclear ? d.unclear + ' more are left out of periods with an unexplained price collapse.' : '');
+    return [muted('End-of-day figures from NSE files' + (d.asof ? ' for ' + d.asof : '') + '. Ranked by the period chosen below; a session is a trading day.'),
+      el('div', { class: 'row' }, periodPicker()),
+      h2('NSE sector indices against Nifty 50'),
+      muted('Live: Yahoo index prices for the main indices, today only. They differ a little from NSE\'s official close, which is what the other columns use.'),
+      table(['#', 'Index', '>Live %', '>1 day', '>1 week', '>2 weeks', '>1 month', '>vs Nifty 50 (' + label + ')', 'Rank vs last week'],
+        [['', el('b', {}, 'Nifty 50'), '', ...PERIOD_NAMES.map(([p]) => signed(bench[p])), '', '']].concat(rows.map((r) => [r.rank[period] ?? '—', r.name, r.live ? el('span', { title: 'as of ' + when(r.live.asof) }, signed(r.live.change_pct)) : '—', ...PERIOD_NAMES.map(([p]) => signed(r.ret[p])), signed(r.vs[period]), moved(r.moved[period])])),
+        'The index files have not been downloaded yet.'),
+      h2('Industries (Nifty Total Market, ' + label + ')'), note ? muted(note) : null,
+      table(['Industry', '>Stocks', '>Median', '>Rising %', 'Best', 'Worst'], industries.map((i) => { const t = i.stats[period]; return [i.industry, i.count, signed(t.median), t.up === null ? '—' : Math.round(t.up) + '%', nameRet(t.best), nameRet(t.worst)]; }), 'No stock prices stored yet.'),
+      h2('Your themes (edit config.json)'),
+      d.themes.length ? el('div', { class: 'cols' }, d.themes.map((t) => { const x = t.stats[period]; return card(el('b', {}, t.theme), muted('Median ' + (x.median === null ? '—' : x.median + '%') + ' · rising ' + (x.up === null ? '—' : Math.round(x.up) + '%') + ' · ' + label),
+        table(['Stock', '>' + label], t.members.map((m) => [stockLink(m.symbol), signed(m[period])]), 'No prices for these stocks yet.'), t.missing.length ? muted('Not found: ' + t.missing.join(', ')) : null); })) : empty('No themes in config.json.')];
+  },
+  movers: (d) => {
+    const label = PERIOD_NAMES.find((p) => p[0] === period)[1];
+    const part = d.periods[period];
+    if (!part) return [el('div', { class: 'row' }, el('button', { onclick: () => { moversAll = !moversAll; draw(true); } }, moversAll ? 'Only the 751 companies' : 'Show all NSE shares')), empty('Nothing yet. Needs the NSE price files and the company list.')];
+    const heads = ['#', 'Stock', 'Industry', '>Price', '>Change', '>Turnover cr', '>Delivery %', '>Volume ×', ''];
+    const rows = (list) => list.map((m, i) => [i + 1, el('span', {}, stockLink(m.symbol), m.mine ? ' ★' : '', ' ', muted(m.name)), m.industry, num(m.price), signed(m.ret), num(m.turnover_cr), num(m.delivery_pct, 1), m.vol_x === null ? '—' : num(m.vol_x),
+      m.ca === 'split' ? el('span', { class: 'tag warn', title: 'Split or bonus in the last 21 sessions: the return is adjusted' }, 'adjusted') : m.ca === 'unclear' ? el('span', { class: 'tag warn' }, 'unclear') : '']);
+    return [muted('End-of-day, ' + (d.asof || '—') + '. ★ marks your stocks. ' + (moversAll ? 'Every NSE share with a price of at least ' + d.floor.min_price + ' and ' + d.floor.min_turnover_cr + ' crore traded (turnover here is close x volume).' : 'The Nifty Total Market list, ' + d.count + ' companies.') + ' Volume × is against the previous 20 sessions.'),
+      el('div', { class: 'row' }, periodPicker(), el('button', { onclick: () => { moversAll = !moversAll; draw(true); } }, moversAll ? 'Only the 751 companies' : 'Show all NSE shares')),
+      h2('Top gainers, ' + label + ' (' + part.n + ' stocks ranked)'), table(heads, rows(part.gainers), 'No gainers.'),
+      h2('Top losers, ' + label), table(heads, rows(part.losers), 'No losers.')];
   },
   stocks: (d) => {
     const symbol = el('input', { placeholder: 'NSE symbol' }), name = el('input', { placeholder: 'Company name' });
@@ -259,7 +297,7 @@ async function draw(force) {
   const active = document.activeElement;
   if (!force && active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
   if (!force && [...document.querySelectorAll('main input, main textarea')].some((i) => i.value)) return;
-  const query = view === 'stock' ? '?symbol=' + encodeURIComponent(decodeURIComponent(arg || '')) + '&tf=' + encodeURIComponent(arg2 || 'D') : view === 'filings' && filingsAll ? '?all=1' : '';
+  const query = view === 'stock' ? '?symbol=' + encodeURIComponent(decodeURIComponent(arg || '')) + '&tf=' + encodeURIComponent(arg2 || 'D') : view === 'filings' && filingsAll ? '?all=1' : view === 'movers' && moversAll ? '?universe=all' : '';
   const main = document.getElementById('main');
   try {
     const res = await fetch('/api/' + view + query);

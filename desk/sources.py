@@ -175,7 +175,9 @@ def save_quote(symbol: str, price: float, change_pct: float | None, asof: float,
 
 def yahoo_map() -> dict[str, str]:
     entries = core.watch_symbols() + core.config()["markets"]
-    return {e["yahoo"]: e["symbol"] for e in entries if e.get("yahoo")}
+    found = {e["yahoo"]: e["symbol"] for e in entries if e.get("yahoo")}
+    found.update({yahoo: name for name, yahoo in core.config().get("sector_live", {}).items()})  # live sector indices
+    return found
 
 
 def prices() -> int:
@@ -336,6 +338,102 @@ def history() -> int:
     return count
 
 
+def _flt(value) -> float | None:
+    try:
+        return float(str(value).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def parse_index_file(raw: str) -> list[tuple]:
+    """NSE's ind_close_all file: one row per index. The date is read from each row (a holiday serves the previous
+    session's file again)."""
+    out = []
+    for row in csv.DictReader(io.StringIO(raw)):
+        row = {(k or "").strip(): (v or "").strip() for k, v in row.items()}
+        try:
+            day = datetime.strptime(row["Index Date"], "%d-%m-%Y").strftime("%Y-%m-%d")
+        except (KeyError, ValueError):
+            continue
+        close = _flt(row.get("Closing Index Value", ""))
+        if not row.get("Index Name") or close is None:
+            continue
+        out.append((row["Index Name"], day, _flt(row.get("Open Index Value", "")), _flt(row.get("High Index Value", "")),
+                    _flt(row.get("Low Index Value", "")), close, _flt(row.get("Change(%)", "")),
+                    _flt(row.get("Volume", "")), _flt(row.get("Turnover (Rs. Cr.)", "")), _flt(row.get("P/E", ""))))
+    return out
+
+
+def index_files(days: int = 100) -> int:
+    """NSE index closing files for the last `days` days (about 70 sessions): the sector page reads their history."""
+    done = set(core.kv_get("index_days", []))
+    missing_ok = set(core.kv_get("index_missing", []))
+    added, now = 0, core.now_ist()
+    for back in range(days, -1, -1):
+        day = now - timedelta(days=back)
+        key = day.strftime("%Y-%m-%d")
+        if day.weekday() >= 5 or key in done or key in missing_ok or (back == 0 and now.hour < 18):
+            continue
+        try:
+            parsed = parse_index_file(fetch(f"https://nsearchives.nseindia.com/content/indices/ind_close_all_"
+                                            f"{day.strftime('%d%m%Y')}.csv").decode("utf-8", "replace"))
+        except urllib.error.HTTPError as error:
+            if error.code == 404 and back > 3:
+                missing_ok.add(key)
+            continue
+        db = core.db()
+        db.execute("BEGIN")
+        db.executemany("INSERT OR REPLACE INTO index_daily (name, date, open, high, low, close, change_pct, volume, "
+                       "turnover_cr, pe) VALUES (?,?,?,?,?,?,?,?,?,?)", parsed)
+        db.execute("COMMIT")
+        added += len(parsed)
+        done.add(key)
+        time.sleep(0.5)
+    core.kv_set("index_days", sorted(done)[-400:])
+    core.kv_set("index_missing", sorted(missing_ok)[-100:])
+    return added
+
+
+def parse_universe(total_market: str, equity: str = "", etfs: str = "") -> list[tuple]:
+    """(symbol, name, industry, series, tm) for the 751 Nifty Total Market companies (tm=1, with an industry) plus every
+    other NSE equity share (tm=0). ETFs are left out."""
+    out: dict[str, tuple] = {}
+    for row in csv.DictReader(io.StringIO(total_market)):
+        row = {(k or "").strip(): (v or "").strip() for k, v in row.items()}
+        if row.get("Symbol"):
+            out[row["Symbol"]] = (row["Symbol"], row.get("Company Name", ""), row.get("Industry", ""),
+                                  row.get("Series", ""), 1)
+    skip = {(r.get("Symbol") or "").strip() for r in csv.DictReader(io.StringIO(etfs))} if etfs else set()
+    for row in csv.DictReader(io.StringIO(equity)) if equity else []:
+        row = {(k or "").strip(): (v or "").strip() for k, v in row.items()}
+        symbol = row.get("SYMBOL", "")
+        if symbol and symbol not in out and symbol not in skip and row.get("SERIES") in ("EQ", "BE", "BZ"):
+            out[symbol] = (symbol, row.get("NAME OF COMPANY", ""), "", row["SERIES"], 0)
+    return list(out.values())
+
+
+def universe() -> int:
+    """The Nifty Total Market list (companies and their industry) and the full NSE equity list. Weekly would do."""
+    base = "https://nsearchives.nseindia.com/content/"
+    total = fetch(base + "indices/ind_niftytotalmarket_list.csv").decode("utf-8", "replace")
+    extra = {}
+    for key, path in (("equity", "equities/EQUITY_L.csv"), ("etfs", "equities/eq_etfseclist.csv")):
+        try:
+            extra[key] = fetch(base + path).decode("utf-8", "replace")
+        except (OSError, http.client.HTTPException) as error:  # the 751 are enough on their own
+            core.log(f"universe {key}: {error}")
+    rows = parse_universe(total, extra.get("equity", ""), extra.get("etfs", ""))
+    if sum(r[4] for r in rows) < 500:
+        raise OSError("the Nifty Total Market list looks incomplete")
+    db = core.db()
+    db.execute("BEGIN")
+    db.execute("DELETE FROM universe")
+    db.executemany("INSERT INTO universe (symbol, name, industry, series, tm, updated) VALUES (?,?,?,?,?,?)",
+                   [(*r, time.time()) for r in rows])
+    db.execute("COMMIT")
+    return len(rows)
+
+
 def store_history(data, mapping: dict[str, str], today: str) -> int:
     """Yahoo daily bars into `daily` with INSERT OR IGNORE, so bhavcopy rows (which carry delivery %) always win."""
     count = 0
@@ -443,7 +541,8 @@ def deals() -> int:
 
 COLLECTORS = {"stock_news": (stock_news, 900), "deals": (deals, 1800), "prices": (prices, 60), "metals": (metals, 60), "filings": (filings, 180), "news": (news, 300),
               "calendar": (calendar, 3 * 3600), "bhavcopy": (bhavcopy, 1800), "history": (history, 6 * 3600),
-              "history_backfill": (history_backfill, 24 * 3600)}
+              "history_backfill": (history_backfill, 24 * 3600), "index_files": (index_files, 1800),
+              "universe": (universe, 24 * 3600)}
 
 
 def collect(name: str) -> int | None:

@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import analyst, core, engine, scanner
+from . import analyst, core, engine, markets, scanner
 
 WEB = core.ROOT / "desk" / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css"}
@@ -86,6 +86,10 @@ def page(name: str, query: dict) -> dict:
         return _scanner_page()
     if name == "volume":
         return {"rows": scanner.volume_table()}
+    if name == "sectors":
+        return markets.sector_page()
+    if name == "movers":
+        return markets.movers(query.get("universe", ["tm"])[0])
     if name == "home":
         return {"quotes": _quotes(), "feeds": engine.feed_health(), "usage": analyst.usage(),
                 "alerts": core.rows("SELECT * FROM alerts ORDER BY ts DESC LIMIT 25"),

@@ -33,6 +33,11 @@ Dashboard: **http://127.0.0.1:8790/** (this PC only). The design is in `PLAN.md`
   into a trade-plan idea. Star a strategy to get alerts; switch off the ones whose backtest is negative.
 - **Volume** shows volume against normal, turnover, VWAP and delivery for each stock.
 - The stock page has a candle chart (D, 15m, 5m) with the signals marked.
+- **Sectors** ranks the NSE sector indices against Nifty 50 for 1 day, 1 week, 2 weeks and 1 month, with the change in rank
+  since last week, then industries across the Nifty Total Market list and your own themes (`themes` in `config.json`).
+- **Movers** lists the top 20 gainers and losers for the same periods, for the 751 companies or every NSE share
+  (`movers` in `config.json` sets the price and turnover floor). Splits and bonuses are adjusted and tagged.
+- Both read NSE's evening files (index closes, price file, company list), so they update after about 18:00.
 - **Fundamentals** (Data page): paste a screener.in CSV export to switch on the F rules and T18.
 - Scanner results use no Claude usage. Signals never count as watchlist alerts for the hourly run.
 

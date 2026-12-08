@@ -82,6 +82,7 @@ def backup() -> None:
     for old in sorted(folder.glob("desk-*.db"))[:-7]:
         old.unlink()
     core.run("DELETE FROM bars WHERE ts < ?", time.time() - 8 * 86400)
+    core.run("DELETE FROM index_daily WHERE date < ?", (core.now_ist() - timedelta(days=400)).strftime("%Y-%m-%d"))
     core.run("DELETE FROM news WHERE published < ?", time.time() - 45 * 86400)
     core.run("DELETE FROM filings WHERE symbol = '' AND published < ?", time.time() - 14 * 86400)
     core.kv_set("backup_day", core.today())
@@ -171,6 +172,7 @@ def serve() -> None:
         threading.Thread(target=collector_loop, args=(["filings", "news", "calendar", "deals"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["history", "history_backfill", "bhavcopy"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["stock_news"], stop), daemon=True),
+        threading.Thread(target=collector_loop, args=(["universe", "index_files"], stop), daemon=True),
         threading.Thread(target=stream_loop, args=(stop,), daemon=True),
         threading.Thread(target=watch_loop, args=(stop,), daemon=True),
         threading.Thread(target=scanner.scan_loop, args=(stop,), daemon=True),

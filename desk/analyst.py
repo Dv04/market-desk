@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import core, engine, scanner
+from . import markets as market_files  # context() has a local called markets
 
 ROOT = core.ROOT
 LOW_PRIORITY = {"hourly", "gold"}
@@ -126,6 +127,8 @@ def context(job: str) -> str:
                               "delivery %)", [f"{g['symbol']} {g['close']} {g['change_pct']}% {g['volume_x']}x "
                                               f"{g['delivery_pct']}%" for g in engine.gem_candidates()]))
     if job == "close":
+        parts.append(_section("Sectors and biggest movers, NSE end-of-day files (a screen, not advice)",
+                              market_files.close_summary()))
         found = core.rows("SELECT s.* FROM signals s WHERE s.day = ? ORDER BY s.provisional, s.ts DESC LIMIT 15",
                           core.today())
         names = scanner.spec()["strategies"]
