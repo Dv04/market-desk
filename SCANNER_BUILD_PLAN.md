@@ -4,7 +4,22 @@ Spec with all 191 rules: `C:\Users\RAJ\nse-strategies\strategies.toon` (generate
 The rules are standard technical-analysis definitions. TopStockResearch's own conditions are not public.
 Desk rules still apply: never place orders; dashboard on 127.0.0.1 only; no inline `style=` (CSP `default-src 'self'`).
 
-## Done
+## Status 2026-12-09: steps 1-11 built, step 12 left for the PC
+
+Built on branch `worktree-scanner-build`: `strategies/strategies.toon` and the loader, the schema, `bars` and
+`history_backfill`/`bhav_deep` in `sources.py`, `desk/scanner.py` (scan, schedule, levels, volume table, chart data,
+backtest, fundamentals import, market-wide scan), `service.py` and `server.py` wiring, the Scanner and Volume pages, the
+SVG chart, the close-run section, the CLI, and `tests/test_scanner.py`. Full suite: 83 tests OK (26 before).
+Deviations from the text below, all deliberate:
+- `strategies.rsi_double_top` (W22) could never fire on the newest bar (its loop stopped one bar early); fixed.
+- BTST and STBT backtests enter at the signal close (the exits table says "buy 15:10-15:25 on signal day"); every other
+  rule enters at the next bar's open, as written.
+- The volume page's spike flag uses the time-of-day adjusted ratio while the session runs.
+- `desk.py` read a single argument as `serve`; `scan`, `backtest` and `backfill` needed that fixed.
+
+Step 12 was run on 9 Dec 2026 against live Yahoo and NSE data in a scratch data folder (not the running service): `backfill` stored 4,755 daily bars for the 20 watchlist stocks, `scan` found 33 signals, `backtest all` (after `collect prices` stored 5 sessions of 1m bars for 13 stocks) saved 191 rows: 170 with trades, 109 with 30 or more, 21 with none (11 need fundamentals, 7 have a WATCH exit so no mechanical trade, B08 needs 60m bars, P09 had no two-year-low breakout, I19 never fired). `backtest prune` judges daily-bar strategies only and switched off the 42 that had 30+ trades, a negative average after costs and a profit factor below 1 (149 left on). These are in-sample figures on 20 stocks and two years, so treat them as a filter for obviously bad rules, not proof that the rest work. Still to do on the PC, because it is the running service: restart it, run `desk.py backfill`, `scan` and `backtest prune` there.
+
+## Done (before this work)
 
 | File | State |
 |---|---|

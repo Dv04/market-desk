@@ -6,6 +6,13 @@
   desk.py preview <job>      show what that job would be told, without running Claude
   desk.py status             feeds, usage and recent runs
   desk.py browser-script     write the read-only Marwadi tab script, with this PC's token in it
+  desk.py scan [cat]         run the strategy scanner once (all categories, or one: BTST STBT PA TI MA SCALP INTRA BOBD
+                             SWING POS) and print the new signals
+  desk.py backtest [id|all]  replay the rules over the stored history with costs, print and save the table
+  desk.py backtest prune     switch off strategies whose saved backtest has 30+ trades and a negative average after costs
+  desk.py xts-check          log in to Marwadi XTS with the saved keys, fetch the master and one round of quotes
+  desk.py backfill           two years of Yahoo daily bars for the watchlist
+  desk.py backfill-market    about 260 NSE price files (about 100 MB, 3 minutes) for the market-wide scan
 """
 import os
 import sys
@@ -17,11 +24,11 @@ else:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from desk import analyst, core, engine, server, service, sources  # noqa: E402
+from desk import analyst, core, engine, scanner, server, service, sources, xts  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
-    what, arg = (argv + ["serve", ""])[:2] if argv else ("serve", "")
+    what, arg = (argv[0], argv[1] if len(argv) > 1 else "") if argv else ("serve", "")
     if what == "serve":
         service.serve()
     elif what == "collect":
@@ -46,6 +53,27 @@ def main(argv: list[str]) -> int:
         target.write_text(template.replace("__TOKEN__", server.capture_token())
                           .replace("__PORT__", str(core.config()["port"])), encoding="utf-8")
         print(target)
+    elif what == "scan" and (not arg or arg.upper() in scanner.ALL_CATS):
+        found = scanner.scan({arg.upper()} if arg else None)
+        for s in found:
+            print(f"{s['symbol']:12} {s['strategy']} {s['cat']:6} {s['side']:5} {s['tf']:3} at {s['price']:g} "
+                  f"stop {s['stop']} target {s['target']}{' (provisional)' if s['provisional'] else ''}  {s['name']}")
+        print(len(found), "new signals")
+    elif what == "backtest" and arg == "prune":
+        for r in scanner.prune():
+            print(f"{r['strategy']} switched off: trades {r['trades']} avg% {r['avg_pct']} pf {r['pf']}")
+    elif what == "backtest":
+        done = scanner.backtest("all" if arg in ("", "all") else arg.upper().split(","))
+        for r in done:
+            print(f"{r['strategy']} trades {r['trades']:4} win% {r['win_pct']} avg% {r['avg_pct']} pf {r['pf']} "
+                  f"maxdd% {r['max_dd_pct']}  {r['note']}")
+        print(len(done), "strategies saved to the backtests table")
+    elif what == "xts-check":
+        print("\n".join(xts.check()))
+    elif what == "backfill":
+        print("history_backfill", sources.collect("history_backfill"))
+    elif what == "backfill-market":
+        print("bhav_deep", sources.bhav_deep())
     else:
         print(__doc__)
         return 2

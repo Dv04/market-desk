@@ -1,4 +1,26 @@
-# Plan: sectors, themes and top movers (not built yet)
+# Plan: sectors, themes and top movers (built 2026-12-09)
+
+## Status
+All four build steps are done: `index_files` and `universe` collectors, `desk/markets.py`, the Sectors and Movers pages,
+and a sector and mover section in the close run. Tests: `tests/test_markets.py`, with real NSE files as fixtures.
+What the real files showed, and what was done about it:
+- **NSE does not adjust PREV_CLOSE for splits and bonuses.** JSWDULUX on 22 Oct 2026: PREV_CLOSE 2994.8, CLOSE 302.2.
+  Real examples in the 12 Oct to 8 Dec files: JSWDULUX 1:10, TECHM and CONCORDBIO about 1:2, KMEW, INTERARCH and
+  BANSALWIRE about 1:5. Chaining close / prev_close as planned would have shown them as falling 50% to 90%.
+  So each daily factor below 0.7 is divided by the nearest standard split or bonus ratio (within 12%), a factor that
+  matches none is left out of the periods that contain it ("unclear"), and the stock is tagged "adjusted". The return on
+  the ex-date itself is approximate (up to about 10% off when the stock also moved), and a bonus of 1:4 or smaller
+  cannot be told from a normal move. Exact adjustment needs a corporate actions history, which NSE's RSS does not give.
+- Holidays: NSE serves the previous session's file again, and 8 Nov (Muhurat) is a Sunday. The price file's own DATE1 is
+  used, so no extra sessions appear.
+- "All NSE shares" is the NSE equity list (`EQUITY_L.csv`) minus the ETF list (`eq_etfseclist.csv`), above the floor in
+  `config.json` `movers` (price 20, 1 crore traded). Industry is only known for the 751.
+- Yahoo carries 11 of the sector indices (daily and 1m, checked 9 Dec 2026), so they get a Live column
+  (`sector_live` in config.json). The others have no Yahoo ticker that returned data.
+- The starter themes: every symbol exists in the Nifty Total Market list. Whether each company really fits its theme was
+  not checked against filings.
+
+## Original plan
 
 ## Data (free, checked 8 Dec 2026)
 - NSE daily index file `ind_close_all_DDMMYYYY.csv`: 169 indices, incl. Auto, Bank, IT, Pharma, Energy, Defence, Digital.

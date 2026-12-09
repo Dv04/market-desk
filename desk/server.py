@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import analyst, core, engine
+from . import analyst, core, engine, markets, scanner
 
 WEB = core.ROOT / "desk" / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css"}
@@ -57,7 +57,39 @@ def _stocks() -> list[dict]:
     return out
 
 
+def _signals(where: str = "", *args, limit: int = 500) -> list[dict]:
+    names = scanner.spec()["strategies"]
+    found = core.rows(f"SELECT * FROM signals {where} ORDER BY ts DESC LIMIT ?", *args, limit)
+    return [{**s, "name": names[s["strategy"]]["name"] if s["strategy"] in names else s["strategy"]} for s in found]
+
+
+def _scanner_page() -> dict:
+    sp = scanner.spec()["strategies"]
+    state = scanner.state()
+    fired = {r["strategy"]: r["t"] for r in core.rows("SELECT strategy, MAX(ts) AS t FROM signals GROUP BY strategy")}
+    tests = {r["strategy"]: r for r in core.rows("SELECT * FROM backtests")}
+    signals = _signals("WHERE ts > ?", time.time() - 3 * 86400)
+    counts: dict[str, int] = {}
+    for s in signals:
+        counts[s["cat"]] = counts.get(s["cat"], 0) + 1
+    listing = [{"id": r["id"], "cat": r["cat"], "name": r["name"], "side": r["side"], "tf": r["tf"],
+                "enabled": state[r["id"]]["enabled"], "starred": state[r["id"]]["starred"],
+                "last_fired": fired.get(r["id"]), "trades": tests.get(r["id"], {}).get("trades"),
+                "win_pct": tests.get(r["id"], {}).get("win_pct"), "avg_pct": tests.get(r["id"], {}).get("avg_pct"),
+                "bt_note": tests.get(r["id"], {}).get("note")} for r in sp.values()]
+    return {"signals": signals, "strategies": listing, "counts": counts, "scan_last": core.kv_get("scan_last", {}),
+            "categories": list(scanner.spec()["categories"])}
+
+
 def page(name: str, query: dict) -> dict:
+    if name == "scanner":
+        return _scanner_page()
+    if name == "volume":
+        return {"rows": scanner.volume_table()}
+    if name == "sectors":
+        return markets.sector_page()
+    if name == "movers":
+        return markets.movers(query.get("universe", ["tm"])[0])
     if name == "home":
         return {"quotes": _quotes(), "feeds": engine.feed_health(), "usage": analyst.usage(),
                 "alerts": core.rows("SELECT * FROM alerts ORDER BY ts DESC LIMIT 25"),
@@ -77,7 +109,9 @@ def page(name: str, query: dict) -> dict:
                 "plans": core.rows("SELECT * FROM plans WHERE symbol=? ORDER BY ts DESC", symbol),
                 "predictions": core.rows("SELECT * FROM predictions WHERE symbol=? ORDER BY ts DESC", symbol),
                 "daily": core.rows("SELECT date, close, volume FROM daily WHERE symbol=? ORDER BY date DESC LIMIT 120",
-                                   symbol)}
+                                   symbol),
+                "chart": scanner.chart(symbol, query.get("tf", ["D"])[0]),
+                "signals": _signals("WHERE symbol=?", symbol, limit=50)}
     if name == "findings":
         return {"findings": core.rows("SELECT * FROM findings ORDER BY ts DESC LIMIT 300"), "reports": _reports(limit=30)}
     if name == "plans":
@@ -87,7 +121,7 @@ def page(name: str, query: dict) -> dict:
         return {"plans": [{**p, "now": quotes.get(p["symbol"])} for p in plans]}
     if name == "live":
         return {"quotes": _quotes(), "plans": core.rows("SELECT * FROM plans WHERE status='active'"),
-                "alerts": core.rows("SELECT * FROM alerts ORDER BY ts DESC LIMIT 40")}
+                "alerts": core.rows("SELECT * FROM alerts ORDER BY ts DESC LIMIT 40"), "signals": _signals(limit=20)}
     if name == "predictions":
         return {"predictions": core.rows("SELECT * FROM predictions ORDER BY (status!='open'), due DESC LIMIT 300"),
                 "stats": engine.prediction_stats()}
@@ -119,7 +153,8 @@ def page(name: str, query: dict) -> dict:
     raise KeyError(name)
 
 
-EXPORTS = ["daily", "quotes", "filings", "news", "findings", "predictions", "plans", "gems", "lessons", "runs"]
+EXPORTS = ["daily", "quotes", "filings", "news", "findings", "predictions", "plans", "gems", "lessons", "runs",
+           "signals", "backtests"]
 
 
 def export_csv(table: str) -> str:
@@ -218,6 +253,41 @@ def action(body: dict) -> dict:
         count = import_holdings([row for row in csv.reader(io.StringIO(body["csv"]))])
         return {"ok": count > 0, "count": count, "error": None if count else
                 "no rows found: the file needs symbol, quantity and average price columns"}
+    elif kind in ("strategy_toggle", "strategy_star"):
+        if body["id"] not in scanner.spec()["strategies"]:
+            return {"ok": False, "error": "unknown strategy"}
+        field = "enabled" if kind == "strategy_toggle" else "starred"
+        current = scanner.state()[body["id"]]
+        current[field] = 1 - current[field]
+        core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES (?,?,?,?)", body["id"],
+                 current["enabled"], current["starred"], now)
+    elif kind == "signal_to_plan":
+        sig = core.one("SELECT * FROM signals WHERE id=?", body["id"])
+        if not sig:
+            return {"ok": False, "error": "that signal no longer exists"}
+        if sig["stop"] is None or sig["target"] is None:
+            return {"ok": False, "error": "this signal has no stop and target, so it cannot become a plan"}
+        plan = {"symbol": sig["symbol"], "direction": sig["side"], "entry": sig["price"], "stop": sig["stop"],
+                "target": sig["target"]}
+        problem = analyst.valid_plan(plan)
+        if problem:
+            return {"ok": False, "error": problem}
+        names = scanner.spec()["strategies"]
+        quote = core.one("SELECT price FROM quotes WHERE symbol=?", sig["symbol"])
+        core.insert("plans", ts=now, reason=f"{sig['strategy']} {names[sig['strategy']]['name']} (scanner)", status="idea",
+                    base=quote["price"] if quote else None, **plan)
+        return {"ok": True, "message": "Added to Trade plans as an idea. Activate it there to get alerts."}
+    elif kind == "backtest_prune":
+        off = scanner.prune()
+        return {"ok": True, "message": f"Switched off {len(off)} strategies with a negative backtest" +
+                (": " + ", ".join(o["strategy"] for o in off) if off else ".")}
+    elif kind == "scan_now":
+        threading.Thread(target=scanner.scan, daemon=True).start()
+    elif kind == "fundamentals_import":
+        count = scanner.import_fundamentals([row for row in csv.reader(io.StringIO(body["csv"]))])
+        return {"ok": count > 0, "count": count, "message": f"Fundamentals stored for {count} stock(s).",
+                "error": None if count else
+                "no rows matched the watchlist: the file needs an NSE code (or name) column and metric columns"}
     elif kind == "run_job" and body["job"] in analyst.REVIEW_SCHEMA["properties"]["changes"]["items"][
             "properties"]["job"]["enum"] + ["review"]:
         threading.Thread(target=analyst.run_job, args=(body["job"], "", True), daemon=True).start()

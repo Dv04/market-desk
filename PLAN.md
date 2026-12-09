@@ -18,7 +18,7 @@ It never places, changes or cancels an order.
 | Economic calendar | ForexFactory weekly feed | 3 h | |
 | Your holdings | CSV import, or the read-only Marwadi tab script | when you like | |
 
-Later: Marwadi XTS market-data API replaces Yahoo prices if Marwadi enables it. MCX prices need that too.
+Marwadi XTS market-data API (built 9 Dec 2026, `desk/xts.py`, off until the keys are saved): a newer Marwadi quote replaces Yahoo's, and the Volume page shows order-book buy and sell quantity. MCX futures are an optional `xts_mcx` list. See the README for the setup and what is unchecked.
 
 ## 2. Claude runs (India time)
 

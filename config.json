@@ -28,6 +28,21 @@
     {"symbol": "SILVER", "name": "Silver spot US$/oz", "yahoo": ""}
   ],
   "holidays": [],
+  "sector_indices": ["Nifty Auto", "Nifty Bank", "Nifty Private Bank", "Nifty PSU Bank", "Nifty Financial Services",
+    "Nifty NBFC", "Nifty Insurance", "Nifty Capital Markets", "Nifty FMCG", "Nifty IT", "Nifty India Digital",
+    "Nifty AI Catalysts", "Nifty Telecommunications", "Nifty Media", "Nifty Metal", "Nifty Pharma",
+    "Nifty Healthcare Index", "Nifty Hospitals", "Nifty Chemicals", "Nifty Realty", "Nifty Energy", "Nifty Oil & Gas",
+    "Nifty Power", "Nifty Infrastructure", "Nifty Construction", "Nifty Cement", "Nifty Capital Goods",
+    "Nifty India Defence", "Nifty India Railways PSU", "Nifty PSE", "Nifty Consumer Durables", "Nifty Retail",
+    "Nifty Transportation & Logistics", "Nifty EV & New Age Automotive"],
+  "sector_live": {"Nifty Auto": "^CNXAUTO", "Nifty Bank": "^NSEBANK", "Nifty IT": "^CNXIT", "Nifty Pharma": "^CNXPHARMA",
+    "Nifty Energy": "^CNXENERGY", "Nifty FMCG": "^CNXFMCG", "Nifty Metal": "^CNXMETAL", "Nifty Realty": "^CNXREALTY",
+    "Nifty Media": "^CNXMEDIA", "Nifty PSU Bank": "^CNXPSUBANK", "Nifty Infrastructure": "^CNXINFRA"},
+  "themes": {
+    "Data centres": ["ANANTRAJ", "NETWEB", "E2E", "TECHNOE", "STLTECH"],
+    "AI": ["NETWEB", "E2E", "PERSISTENT", "TATAELXSI", "AFFLE", "HAPPSTMNDS"]
+  },
+  "movers": {"min_price": 20, "min_turnover_cr": 1},
   "claude": {
     "enabled": true,
     "path": "~/.local/bin/claude.exe",
@@ -43,6 +58,7 @@
     }
   },
   "auto_apply_changes": false,
+  "market_scan": false,
   "big_move_percent": 5,
   "notify_windows": true,
   "ntfy_topic": ""
