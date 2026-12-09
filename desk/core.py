@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS strategy_state (id TEXT PRIMARY KEY, enabled INTEGER,
 CREATE TABLE IF NOT EXISTS fundamentals (symbol TEXT PRIMARY KEY, data TEXT, updated REAL);
 CREATE TABLE IF NOT EXISTS backtests (strategy TEXT PRIMARY KEY, ran REAL, trades INTEGER, win_pct REAL,
   avg_pct REAL, pf REAL, max_dd_pct REAL, note TEXT);
+CREATE TABLE IF NOT EXISTS touchline (symbol TEXT PRIMARY KEY, ts REAL, ltp REAL, bid REAL, bid_qty REAL, ask REAL,
+  ask_qty REAL, buy_qty REAL, sell_qty REAL, volume REAL, open REAL, high REAL, low REAL, close REAL);
 """
 
 _local = threading.local()

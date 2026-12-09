@@ -169,6 +169,7 @@ def serve() -> None:
     threads = [
         threading.Thread(target=httpd.serve_forever, daemon=True),
         threading.Thread(target=collector_loop, args=(["prices", "metals"], stop), daemon=True),
+        threading.Thread(target=collector_loop, args=(["xts_prices"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["filings", "news", "calendar", "deals"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["history", "history_backfill", "bhavcopy"], stop), daemon=True),
         threading.Thread(target=collector_loop, args=(["stock_news"], stop), daemon=True),

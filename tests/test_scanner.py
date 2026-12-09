@@ -23,7 +23,7 @@ engine.notify = lambda *a: None  # no pop-ups from tests
 
 TABLES = ("quotes", "daily", "filings", "predictions", "plans", "alerts", "runs", "kv", "stocks", "findings",
           "reports", "gems", "changes", "news", "events", "bars", "signals", "strategy_state", "fundamentals",
-          "backtests", "index_daily", "universe")
+          "backtests", "index_daily", "universe", "touchline")
 FLAT = (100, 101, 99, 100, 1000)
 
 
@@ -490,6 +490,26 @@ class Backtest(Base):
         self.assertEqual(core.one("SELECT COUNT(*) AS n FROM backtests")["n"], 191)
         self.assertGreater(sum(r["trades"] for r in out), 0)
 
+    def seed_backtests(self):
+        for sid, trades, avg, pf in (("P06", 61, -0.03, 0.9), ("P12", 46, -1.5, 0.4), ("P19", 45, -2.8, None),
+                                     ("B01", 45, 0.34, 1.4), ("S04", 12, -1.1, 0.5), ("W15", 82, -2.6, 0.3)):
+            core.run("INSERT OR REPLACE INTO backtests (strategy, ran, trades, win_pct, avg_pct, pf, max_dd_pct, note) "
+                     "VALUES (?,?,?,?,?,?,?,?)", sid, NOW, trades, 40.0, avg, pf, 5.0, "")
+        core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES ('W15', 1, 1, 0)")
+
+    def test_prune_switches_off_only_proven_losers(self):
+        self.seed_backtests()
+        off = scanner.prune(now=NOW)
+        self.assertEqual(sorted(o["strategy"] for o in off), ["P06", "P12", "P19"])
+        st = scanner.state()
+        self.assertEqual([st[i]["enabled"] for i in ("P06", "P12", "P19")], [0, 0, 0])
+        self.assertEqual(st["B01"]["enabled"], 1)   # positive expectancy
+        self.assertEqual(st["S04"]["enabled"], 1)   # too few trades to judge
+        self.assertEqual((st["W15"]["enabled"], st["W15"]["starred"]), (1, 1))   # starred: left alone
+        self.assertEqual(scanner.prune(now=NOW), [])   # nothing new the second time
+        core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES ('P12', 1, 0, 0)")
+        self.assertEqual([o["strategy"] for o in scanner.prune(now=NOW)], ["P12"])   # a switch-back lasts until the next prune
+
 
 class Views(Base):
     def test_volume_table_has_the_expected_figures(self):
@@ -670,6 +690,13 @@ class Dashboard(Base):
         self.act({"type": "strategy_toggle", "id": "P06"})
         self.assertEqual(scanner.state()["P06"], {"enabled": 1, "starred": 1})
         self.assertFalse(self.act({"type": "strategy_star", "id": "NOPE"})[1]["ok"])
+
+    def test_prune_button_reports_what_it_switched_off(self):
+        Backtest.seed_backtests(self)
+        code, out = self.act({"type": "backtest_prune"})
+        self.assertEqual(code, 200)
+        self.assertIn("3 strategies", out["message"])
+        self.assertIn("P12", out["message"])
 
     def test_signal_to_plan_makes_an_idea_with_ordered_levels(self):
         sources.save_quote("AZAD", 100, 0, time.time(), "t")

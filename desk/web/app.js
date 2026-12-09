@@ -165,7 +165,7 @@ const views = {
         choose([['', 'All categories'], ...d.categories.map((c) => [c, c])], scanCat, (v) => { scanCat = v; }),
         choose([['', 'Both sides'], ['long', 'Long'], ['short', 'Short']], scanSide, (v) => { scanSide = v; }),
         choose([['', 'Final and provisional'], ['final', 'Final'], ['provisional', 'Provisional']], scanState, (v) => { scanState = v; }),
-        button('Scan now', { type: 'scan_now' })),
+        button('Scan now', { type: 'scan_now' }), button('Switch off losers', { type: 'backtest_prune' })),
       table(signalHeads, signalRows(shown, true), 'No signals match.'),
       el('details', { open: stratOpen, ontoggle: (e) => { stratOpen = e.target.open; } }, el('summary', {}, 'All ' + d.strategies.length + ' strategies'),
         table(['Id', 'Strategy', 'Cat', 'Side', 'TF', 'On', 'Star', 'Last fired', '>Win %', '>Avg %', '>Trades'], d.strategies.map((s) => [s.id, s.name, s.cat, s.side, s.tf,
@@ -176,11 +176,11 @@ const views = {
     const key = { symbol: (r) => r.symbol, vr: (r) => -(r.vr_adj ?? r.vr ?? -1), turnover: (r) => -(r.turnover_cr ?? -1), change: (r) => -Math.abs(r.change_pct ?? 0) }[volSort];
     const rows = [...d.rows].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
     const mark = (r, text) => el('span', { class: r.spike ? (r.change_pct >= 0 ? 'up' : 'down') : null }, text);
-    return [muted('Volume ratio compares with the 20-day average; time-adjusted compares with the usual volume by this time of day. A spike is 2x volume with a 2% move. Buy and sell quantity needs Marwadi market data.'),
+    return [muted('Volume ratio compares with the 20-day average; time-adjusted compares with the usual volume by this time of day. A spike is 2x volume with a 2% move. Buy and sell quantity is the total waiting in the order book, from Marwadi XTS when its keys are saved (see the README).'),
       el('div', { class: 'row' }, choose([['symbol', 'Sort: stock'], ['vr', 'Sort: volume ratio'], ['turnover', 'Sort: turnover'], ['change', 'Sort: biggest move']], volSort, (v) => { volSort = v; })),
-      table(['Stock', '>Price', '>Change', '>Volume', '>Avg 20d', '>VR', '>VR time-adj', '>Turnover cr', '>VWAP', '>Delivery %', '>Deliv qty', '>Deliv VR', 'OBV', 'Spike'],
+      table(['Stock', '>Price', '>Change', '>Volume', '>Avg 20d', '>VR', '>VR time-adj', '>Turnover cr', '>VWAP', '>Delivery %', '>Deliv qty', '>Deliv VR', '>Order book buy / sell', 'OBV', 'Spike'],
         rows.map((r) => [stockLink(r.symbol), num(r.price), pct(r.change_pct), num(r.v_today, 0), num(r.va20, 0), mark(r, num(r.vr)), mark(r, num(r.vr_adj)), num(r.turnover_cr), num(r.vwap), num(r.delivery_pct, 1),
-          num(r.deliv_qty, 0), num(r.deliv_vr), r.obv_up === null ? '—' : r.obv_up ? 'accumulating' : 'weak', r.spike ? el('span', { class: 'tag ' + (r.change_pct >= 0 ? 'up' : 'down') }, 'spike') : '']), 'No volume data yet.')];
+          num(r.deliv_qty, 0), num(r.deliv_vr), r.buy_sell ? el('span', { title: 'as of ' + when(r.buy_sell.asof) }, num(r.buy_sell.buy, 0) + ' / ' + num(r.buy_sell.sell, 0) + (r.buy_sell.ratio === null ? '' : ' (' + num(r.buy_sell.ratio) + 'x)')) : '—', r.obv_up === null ? '—' : r.obv_up ? 'accumulating' : 'weak', r.spike ? el('span', { class: 'tag ' + (r.change_pct >= 0 ? 'up' : 'down') }, 'spike') : '']), 'No volume data yet.')];
   },
   sectors: (d) => {
     const s = d.sectors, label = PERIOD_NAMES.find((p) => p[0] === period)[1];

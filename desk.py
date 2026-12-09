@@ -9,6 +9,8 @@
   desk.py scan [cat]         run the strategy scanner once (all categories, or one: BTST STBT PA TI MA SCALP INTRA BOBD
                              SWING POS) and print the new signals
   desk.py backtest [id|all]  replay the rules over the stored history with costs, print and save the table
+  desk.py backtest prune     switch off strategies whose saved backtest has 30+ trades and a negative average after costs
+  desk.py xts-check          log in to Marwadi XTS with the saved keys, fetch the master and one round of quotes
   desk.py backfill           two years of Yahoo daily bars for the watchlist
   desk.py backfill-market    about 260 NSE price files (about 100 MB, 3 minutes) for the market-wide scan
 """
@@ -22,7 +24,7 @@ else:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from desk import analyst, core, engine, scanner, server, service, sources  # noqa: E402
+from desk import analyst, core, engine, scanner, server, service, sources, xts  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
@@ -57,12 +59,17 @@ def main(argv: list[str]) -> int:
             print(f"{s['symbol']:12} {s['strategy']} {s['cat']:6} {s['side']:5} {s['tf']:3} at {s['price']:g} "
                   f"stop {s['stop']} target {s['target']}{' (provisional)' if s['provisional'] else ''}  {s['name']}")
         print(len(found), "new signals")
+    elif what == "backtest" and arg == "prune":
+        for r in scanner.prune():
+            print(f"{r['strategy']} switched off: trades {r['trades']} avg% {r['avg_pct']} pf {r['pf']}")
     elif what == "backtest":
         done = scanner.backtest("all" if arg in ("", "all") else arg.upper().split(","))
         for r in done:
             print(f"{r['strategy']} trades {r['trades']:4} win% {r['win_pct']} avg% {r['avg_pct']} pf {r['pf']} "
                   f"maxdd% {r['max_dd_pct']}  {r['note']}")
         print(len(done), "strategies saved to the backtests table")
+    elif what == "xts-check":
+        print("\n".join(xts.check()))
     elif what == "backfill":
         print("history_backfill", sources.collect("history_backfill"))
     elif what == "backfill-market":

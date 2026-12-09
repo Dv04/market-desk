@@ -277,6 +277,10 @@ def action(body: dict) -> dict:
         core.insert("plans", ts=now, reason=f"{sig['strategy']} {names[sig['strategy']]['name']} (scanner)", status="idea",
                     base=quote["price"] if quote else None, **plan)
         return {"ok": True, "message": "Added to Trade plans as an idea. Activate it there to get alerts."}
+    elif kind == "backtest_prune":
+        off = scanner.prune()
+        return {"ok": True, "message": f"Switched off {len(off)} strategies with a negative backtest" +
+                (": " + ", ".join(o["strategy"] for o in off) if off else ".")}
     elif kind == "scan_now":
         threading.Thread(target=scanner.scan, daemon=True).start()
     elif kind == "fundamentals_import":

@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         for table in ("quotes", "daily", "filings", "predictions", "plans", "alerts", "runs", "kv", "stocks",
                       "findings", "reports", "gems", "changes", "news", "events", "bars", "signals", "strategy_state",
-                      "fundamentals", "backtests", "index_daily", "universe"):
+                      "fundamentals", "backtests", "index_daily", "universe", "touchline"):
             core.run(f"DELETE FROM {table}")
 
 

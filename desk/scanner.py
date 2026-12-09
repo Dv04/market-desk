@@ -547,6 +547,10 @@ def volume_table(now: float | None = None) -> list[dict]:
             obv = ta.obv(frame["close"], frame["volume"])
             obv_up = bool(obv.iloc[-1] > ta.ema(obv, 20).iloc[-1])
         change = quote.get("change_pct")
+        line = core.one("SELECT * FROM touchline WHERE symbol=? AND ts>=?", symbol, now - 15 * 60)
+        buy_sell = None if not line or line["buy_qty"] is None or line["sell_qty"] is None else {
+            "buy": line["buy_qty"], "sell": line["sell_qty"], "asof": line["ts"],
+            "ratio": _r(line["buy_qty"] / line["sell_qty"]) if line["sell_qty"] else None}
         ratio = vr_adj if live else vr
         out.append({"symbol": symbol, "name": stock["name"], "price": quote.get("price"), "change_pct": change,
                     "day": day, "v_today": v_today, "va20": None if va20 is None else round(va20),
@@ -554,7 +558,7 @@ def volume_table(now: float | None = None) -> list[dict]:
                     "delivery_pct": _r(deliv_pct, 1), "deliv_qty": None if deliv_qty is None else round(deliv_qty),
                     "deliv_vr": _r(deliv_vr), "obv_up": obv_up,
                     "spike": bool(ratio is not None and ratio >= 2 and change is not None and abs(change) >= 2),
-                    "buy_sell": None})
+                    "buy_sell": buy_sell})
     return out
 
 
@@ -711,6 +715,23 @@ def backtest(ids="all", now: float | None = None) -> list[dict]:
                  "VALUES (?,?,?,?,?,?,?,?)", r["id"], now, stats["trades"], stats["win_pct"], stats["avg_pct"],
                  stats["pf"], stats["max_dd_pct"], out[-1]["note"])
     return out
+
+
+def prune(min_trades: int = 30, now: float | None = None) -> list[dict]:
+    """Switch off every enabled strategy whose saved backtest has at least min_trades trades, a negative average
+    return after costs and a profit factor below 1. Starred strategies and ones with a smaller sample are left
+    alone, and a strategy you switch back on stays on until the next prune. Returns what was switched off."""
+    now = time.time() if now is None else now
+    st = state()
+    off = []
+    for r in core.rows("SELECT * FROM backtests WHERE trades >= ? AND avg_pct < 0 AND (pf IS NULL OR pf < 1)",
+                       min_trades):
+        cur = st.get(r["strategy"])
+        if cur and cur["enabled"] and not cur["starred"]:
+            core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES (?,?,?,?)",
+                     r["strategy"], 0, 0, now)
+            off.append({"strategy": r["strategy"], "trades": r["trades"], "avg_pct": r["avg_pct"], "pf": r["pf"]})
+    return off
 
 
 # ---------------------------------------------------------------------------

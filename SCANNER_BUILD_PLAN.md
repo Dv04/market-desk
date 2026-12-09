@@ -17,7 +17,7 @@ Deviations from the text below, all deliberate:
 - The volume page's spike flag uses the time-of-day adjusted ratio while the session runs.
 - `desk.py` read a single argument as `serve`; `scan`, `backtest` and `backfill` needed that fixed.
 
-Still to do on the PC (needs live Yahoo and NSE data and a service restart, so it was not run): step 12.
+Step 12 was run on 9 Dec 2026 against live Yahoo and NSE data in a scratch data folder (not the running service): `backfill` stored 4,755 daily bars for the 20 watchlist stocks, `scan` found 33 signals, `backtest all` saved 191 rows (93 with 30 or more trades), and `backtest prune` switched off the 42 that had 30+ trades, a negative average after costs and a profit factor below 1 (149 left on). These are in-sample figures on 20 stocks and two years, so treat them as a filter for obviously bad rules, not proof that the rest work. Still to do on the PC, because it is the running service: restart it, run `desk.py backfill`, `scan` and `backtest prune` there.
 
 ## Done (before this work)
 
