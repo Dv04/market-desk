@@ -719,15 +719,17 @@ def backtest(ids="all", now: float | None = None) -> list[dict]:
 
 def prune(min_trades: int = 30, now: float | None = None) -> list[dict]:
     """Switch off every enabled strategy whose saved backtest has at least min_trades trades, a negative average
-    return after costs and a profit factor below 1. Starred strategies and ones with a smaller sample are left
-    alone, and a strategy you switch back on stays on until the next prune. Returns what was switched off."""
+    return after costs and a profit factor below 1. Only daily-bar strategies are judged: an intraday backtest has
+    a few days of 1m bars, so its trades are too clustered to prove anything. Starred strategies and ones with a
+    smaller sample are left alone, and a strategy you switch back on stays on until the next prune. Returns what was
+    switched off."""
     now = time.time() if now is None else now
     st = state()
     off = []
     for r in core.rows("SELECT * FROM backtests WHERE trades >= ? AND avg_pct < 0 AND (pf IS NULL OR pf < 1)",
                        min_trades):
         cur = st.get(r["strategy"])
-        if cur and cur["enabled"] and not cur["starred"]:
+        if cur and cur["enabled"] and not cur["starred"] and spec()["strategies"][r["strategy"]]["tf"] == "D":
             core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES (?,?,?,?)",
                      r["strategy"], 0, 0, now)
             off.append({"strategy": r["strategy"], "trades": r["trades"], "avg_pct": r["avg_pct"], "pf": r["pf"]})

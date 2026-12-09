@@ -492,7 +492,8 @@ class Backtest(Base):
 
     def seed_backtests(self):
         for sid, trades, avg, pf in (("P06", 61, -0.03, 0.9), ("P12", 46, -1.5, 0.4), ("P19", 45, -2.8, None),
-                                     ("B01", 45, 0.34, 1.4), ("S04", 12, -1.1, 0.5), ("W15", 82, -2.6, 0.3)):
+                                     ("B01", 45, 0.34, 1.4), ("S04", 12, -1.1, 0.5), ("W15", 82, -2.6, 0.3),
+                                     ("C01", 80, -0.9, 0.5)):
             core.run("INSERT OR REPLACE INTO backtests (strategy, ran, trades, win_pct, avg_pct, pf, max_dd_pct, note) "
                      "VALUES (?,?,?,?,?,?,?,?)", sid, NOW, trades, 40.0, avg, pf, 5.0, "")
         core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES ('W15', 1, 1, 0)")
@@ -505,6 +506,7 @@ class Backtest(Base):
         self.assertEqual([st[i]["enabled"] for i in ("P06", "P12", "P19")], [0, 0, 0])
         self.assertEqual(st["B01"]["enabled"], 1)   # positive expectancy
         self.assertEqual(st["S04"]["enabled"], 1)   # too few trades to judge
+        self.assertEqual(st["C01"]["enabled"], 1)   # intraday: a few days of 1m bars prove nothing
         self.assertEqual((st["W15"]["enabled"], st["W15"]["starred"]), (1, 1))   # starred: left alone
         self.assertEqual(scanner.prune(now=NOW), [])   # nothing new the second time
         core.run("INSERT OR REPLACE INTO strategy_state (id, enabled, starred, updated) VALUES ('P12', 1, 0, 0)")
